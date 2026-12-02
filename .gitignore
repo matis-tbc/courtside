@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+*.env
+data/snapshots/
+data/reference/
+data/pulls_log.csv
+*.xlsx
+~$*
+.DS_Store
+.streamlit/secrets.toml

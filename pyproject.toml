@@ -1,0 +1,25 @@
+[project]
+name = "courtside"
+version = "0.1.0"
+description = "buy now or wait decisions for nuggets tickets"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "scipy",
+    "pulp>=3.3,<4",
+    "highspy",
+    "streamlit",
+    "pandas",
+    "altair",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
