@@ -1,0 +1,251 @@
+import subprocess
+import sys
+
+import altair as alt
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+import data
+import engine
+import optimizer
+
+st.set_page_config(page_title="courtside", layout="wide")
+
+
+@st.cache_data
+def load_inputs():
+    prices = data.load_prices()
+    baseline, provisional = data.load_baseline(prices)
+    return data.load_games(), prices, baseline, provisional
+
+
+@st.cache_data
+def snapshot_for(prices, decline):
+    return data.snapshot_check(prices, decline)
+
+
+@st.cache_data
+def draws_for(event_id, d0, n=engine.N_DRAWS):
+    return engine.simulate_game(event_id, d0, n)
+
+
+def evaluate(games, fan, market, floor):
+    return [engine.evaluate_game(g, fan, market, floor, draws_for(g.event_id, g.d0)) for g in games]
+
+
+def money(v):
+    return "-" if v is None else f"${v:,.2f}"
+
+
+def game_label(g):
+    return f"{g.local_date}  {g.opponent}"
+
+
+games_df, prices, baseline, provisional = load_inputs()
+
+if "p_star" not in st.session_state:
+    st.session_state.p_star = {int(r.event_id): float(r.p_star_default) for r in games_df.itertuples()}
+
+with st.sidebar:
+    st.header("your fan profile")
+    x = st.slider("a regular nuggets game is worth $X to me", 50, 500, 200, 5)
+    loyalty = st.slider("loyalty", 0.0, 1.0, 0.5, 0.05)
+    care_star = st.slider("care about visiting stars", 0.0, 1.0, 0.5, 0.05)
+    care_promo = st.slider("promo nights", 0.0, 1.0, 0.5, 0.05)
+    with st.expander("travel"):
+        travel = st.number_input("travel and parking per game ($)", 0.0, 200.0, 20.0, 5.0)
+    st.header("season limits")
+    budget = st.number_input("budget ($)", 0, 5000, 600, 50)
+    max_games = st.number_input("max games", 1, 7, 4, 1)
+    floor = st.slider("confidence floor (%)", 0, 100, 70, 1)
+    with st.expander("market assumptions"):
+        decline = st.slider("mean price decline, 30 days to game day (%)", 0, 60, 35, 1)
+        late_risk = st.slider("late run-out risk, last 2 days (%)", 0, 40, 15, 1)
+        daily_risk = st.slider("daily run-out risk (%)", 0.0, 2.0, 0.5, 0.1)
+
+fan = engine.Fan(x=float(x), loyalty=loyalty, care_star=care_star, care_promo=care_promo, travel=float(travel))
+sc = snapshot_for(prices, decline / 100)
+market = data.market_with_snapshot(
+    engine.Market(decline=decline / 100, late_risk=late_risk / 100, daily_risk=daily_risk / 100), sc)
+with st.sidebar:
+    if sc["enough_late"]:
+        st.caption(f"daily price swings from the collected data: {market.sigma_early:.3f} early, {market.sigma_late:.3f} in the last 3 days")
+    else:
+        st.caption(f"daily price swings assumed: {market.sigma_early:.2f} early, {market.sigma_late:.2f} in the last 3 days")
+games = data.build_games(games_df, baseline, p_star=st.session_state.p_star)
+results = evaluate(games, fan, market, floor)
+rows = engine.season_rows(results)
+season = optimizer.plan_season(rows, budget, int(max_games))
+
+st.title("courtside")
+st.caption("buy nuggets tickets now, or wait?")
+if provisional:
+    st.info(f"provisional: {provisional} prices, modeled as if you were buying on {data.BASELINE_DATE} "
+            "(days out count from that date); the frozen baseline replaces them on that day")
+
+tab1, tab2, tab3 = st.tabs(["season planner", "buy now or wait", "how we verified it"])
+
+with tab1:
+    picked = [r for r in results if r["game"].event_id in season["picks"]]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("expected surplus", money(season["objective"]))
+    c2.metric("expected budget used", money(season["spend"]), f"{len(picked)} games", delta_color="off")
+    dual = optimizer.budget_dual(rows, budget, int(max_games))
+    c3.metric("budget shadow price", f"${dual:,.2f} per $1")
+    table = pd.DataFrame([{
+        "game": game_label(r["game"]),
+        "verdict": r["verdict"],
+        "today's price": money(r["game"].p0),
+        "expected price paid": money(r["rec"]["ep"]) if r["rec"] else "-",
+        "expected surplus": money(r["rec"]["es"]) if r["rec"] else "-",
+        "in plan": "yes" if r["game"].event_id in season["picks"] else "",
+    } for r in results])
+    st.dataframe(table, hide_index=True, width="stretch")
+    with st.expander("details"):
+        over = optimizer.overspend_prob([r["rec"]["paid"] for r in picked], budget)
+        st.write(f"chance the real spend goes over budget: {over:.1%} (the budget holds on average, wait plans pay a random price)")
+        if st.toggle("find the budget range for this shadow price"):
+            rng = optimizer.budget_range(rows, budget, int(max_games))
+            low = f"${rng['low']:,.0f}" + (" or less" if rng["low_open"] else "")
+            high = f"${rng['high']:,.0f}" + (" or more" if rng["high_open"] else "")
+            st.write(f"${rng['dual']:,.2f} per $1 holds from about {low} to {high} (to the nearest $10)")
+            st.line_chart(pd.DataFrame(rng["sweep"], columns=["budget", "shadow price"]).set_index("budget"))
+
+with tab2:
+    pick = st.selectbox("game", range(len(games)), format_func=lambda i: game_label(games[i]))
+    g = games[pick]
+    if g.star_g:
+        key = f"star_{g.event_id}"
+        if key not in st.session_state:
+            st.session_state[key] = st.session_state.p_star[g.event_id]
+        chance = st.slider(f"chance {g.star_name} plays", 0.0, 1.0, step=0.05, key=key)
+        if chance != st.session_state.p_star[g.event_id]:
+            st.session_state.p_star[g.event_id] = chance
+            st.rerun()
+    r = results[pick]
+    rec = r["rec"]
+    note = " (borderline: confidence is within 2 standard errors of your floor)" if r["borderline"] else ""
+    if r["verdict"] == "SKIP":
+        st.error(f"SKIP: no plan clears your {floor}% confidence floor with a positive expected surplus{note}")
+    elif r["verdict"] == "BUY NOW":
+        st.success(f"BUY NOW at {money(g.p0)}{note}")
+    else:
+        st.warning(r["verdict"] + note)
+        extra = "" if r["today_eligible"] else " (buying today does not clear your confidence floor)"
+        st.write(f"waiting is worth {money(r['w'])} in expected surplus over buying today{extra}")
+
+    days = np.arange(g.d0, 0, -1)
+    band = pd.DataFrame({
+        "days out": days,
+        "p10": np.percentile(r["paths"][:, days], 10, axis=0),
+        "median": np.percentile(r["paths"][:, days], 50, axis=0),
+        "p90": np.percentile(r["paths"][:, days], 90, axis=0),
+        "your value": float(r["value"].mean()),
+    })
+    xenc = alt.X("days out:Q", scale=alt.Scale(reverse=True))
+    area = alt.Chart(band).mark_area(opacity=0.25).encode(x=xenc, y=alt.Y("p10:Q", title="price ($)"), y2="p90:Q")
+    mid = alt.Chart(band).mark_line().encode(x=xenc, y="median:Q")
+    val = alt.Chart(band).mark_line(strokeDash=[6, 4], color="orange").encode(x=xenc, y="your value:Q")
+    st.altair_chart(area + mid + val, width="stretch")
+    st.caption("shaded: 80% of simulated prices; line: median price; dashed: your average value for this game")
+
+    plans = r["plans"]
+    shown = [p for p in plans if p["kind"] != "threshold"]
+    if r["threshold_row"]:
+        shown.append(r["threshold_row"])
+    plan_table = pd.DataFrame([{
+        "plan": p["name"] if p["kind"] != "threshold" else f"wait for ${p['arg'] * g.p0:,.0f} ({p['name']})",
+        "expected surplus": money(p["es"]),
+        "confidence": f"{p['conf']:.0%}" + ("" if p["eligible"] else " (not eligible)"),
+    } for p in shown])
+    st.dataframe(plan_table, hide_index=True, width="stretch")
+    with st.expander("details"):
+        st.dataframe(pd.DataFrame([{
+            "plan": p["name"],
+            "expected surplus": round(p["es"], 2),
+            "standard error": round(p["se_es"], 2),
+            "expected price paid": round(p["ep"], 2),
+            "confidence": round(p["conf"], 3),
+            "miss rate": round(p["miss"], 3),
+            "eligible": p["eligible"],
+            "borderline": p["borderline"],
+        } for p in plans]), hide_index=True, width="stretch")
+        st.write(f"today's median price {money(g.p0)}, {g.d0} days out, {engine.N_DRAWS:,} simulated paths (seed {engine.seed_for(g.event_id)})")
+
+with tab3:
+    demo = games[pick]
+    demo_r = results[pick]
+    checks = []
+    checks.append(("1. season plan matches excel solver", "by hand",
+                   f"app objective {money(season['objective'])} with {len(season['picks'])} games; "
+                   "the same ip is re-solved in excel solver from data/baseline_inputs.csv"))
+    mp = engine.check_mean_price(demo, market)
+    checks.append(("2. mean price matches the closed form", "pass" if all(m["passed"] for m in mp) else "fail",
+                   "; ".join(f"day {m['day']}: {money(m['simulated'])} vs {money(m['closed_form'])}" for m in mp)))
+    dc = engine.check_decline(market)
+    status = "pass" if dc["passed"] else "fail"
+    if not dc["in_published_range"]:
+        status += " (warning: input outside the published 20 to 50%)"
+    checks.append(("3. simulated 30-day decline equals the input", status,
+                   f"{dc['simulated']:.1%} vs {dc['input']:.0%} (se {dc['se']:.2%})"))
+    if sc["passed"] is None:
+        checks.append(("4. snapshot check", "not run", "needs at least two daily pulls in both day buckets"))
+    elif not sc["enough_late"]:
+        checks.append(("4. snapshot check", "not enough data yet",
+                       f"{sc['late']['n']} of {data.MIN_LATE_OBS} late daily steps so far; "
+                       f"implied decline {sc['implied_decline']:.1%} from {sc['early']['n']} early steps"))
+    else:
+        checks.append(("4. snapshot check", "pass" if sc["passed"] else "fail",
+                       f"implied decline {sc['implied_decline']:.1%}; {sc['early']['n']} early and {sc['late']['n']} late daily steps"))
+    checks.append(("5. unit tests", "run below", "uv run pytest"))
+    cf = engine.closed_form_summary([row for res in results for row in engine.check_closed_form(res, fan, market)])
+    checks.append(("6. closed form vs simulation, fixed-day plans", "pass" if cf["passed"] else "fail",
+                   f"{cf['within']} of {cf['total']} comparisons within 2 standard errors (about 95% expected by chance), "
+                   f"largest gap {cf['worst_z']:.1f} standard errors"))
+    bm = engine.benchmarks(demo_r)
+    checks.append(("7. benchmarks for " + demo.opponent, "shown",
+                   "; ".join(f"{k} {money(v)}" for k, v in bm.items())))
+    cv = engine.convergence(demo, fan, market, floor)
+    checks.append(("8. convergence for " + demo.opponent, "pass" if cv["passed"] else "fail",
+                   "; ".join(f"n {c['n']:,}: {c['verdict']}" for c in cv["rows"])))
+    bf = optimizer.brute_force(rows, budget, int(max_games))
+    checks.append(("9. brute force over every subset", "pass" if abs(bf["objective"] - season["objective"]) < 0.005 else "fail",
+                   f"{money(bf['objective'])} vs {money(season['objective'])}"))
+    bt = data.backtest(prices, market)
+    if bt["n"] == 0:
+        checks.append(("10. backtest", "not run", "needs prices a week apart"))
+    else:
+        checks.append(("10. backtest", "pass" if bt["passed"] else "fail",
+                       f"{bt['n']} games, 80% band coverage {bt['coverage']:.0%}, mean log error {bt['mean_log_error']:+.3f}"))
+    st.dataframe(pd.DataFrame(checks, columns=["check", "result", "detail"]), hide_index=True, width="stretch")
+    st.caption(f"checks 7 and 8 use the game picked on the buy now or wait tab: {game_label(demo)}")
+
+    with st.expander("snapshot check details"):
+        st.write(f"share of daily steps with no price change: early {sc['early']['zero_share']:.0%}, late {sc['late']['zero_share']:.0%}"
+                 if sc["early"]["n"] and sc["late"]["n"] else "not enough daily steps yet")
+        gaps = ", ".join(f"{a:%b %d %H:%M} to {b:%b %d %H:%M} utc" for a, b in sc["gaps"]) or "none"
+        st.write(f"gaps over {data.GAP_HOURS} hours between pulls: {gaps}")
+        if len(sc["listings_by_days_out"]):
+            st.caption("average listings by days out (evidence for the run-out risk)")
+            st.bar_chart(sc["listings_by_days_out"].rename("listings"))
+
+    st.subheader("sensitivity for " + demo.opponent)
+    sens = []
+    for label, m in [
+        ("premiums half", engine.with_market(market, a_l=engine.A_L / 2, c_star=engine.C_STAR / 2, c_promo=engine.C_PROMO / 2)),
+        ("premiums double", engine.with_market(market, a_l=engine.A_L * 2, c_star=engine.C_STAR * 2, c_promo=engine.C_PROMO * 2)),
+        ("late risk 5%", engine.with_market(market, late_risk=0.05)),
+        ("late risk 15%", engine.with_market(market, late_risk=0.15)),
+        ("late risk 30%", engine.with_market(market, late_risk=0.30)),
+        ("daily risk 0%", engine.with_market(market, daily_risk=0.0)),
+        ("daily risk 0.5%", engine.with_market(market, daily_risk=0.005)),
+        ("daily risk 1%", engine.with_market(market, daily_risk=0.01)),
+    ]:
+        s = engine.evaluate_game(demo, fan, m, floor, draws_for(demo.event_id, demo.d0))
+        sens.append({"setting": label, "verdict": s["verdict"], "expected surplus": money(s["rec"]["es"]) if s["rec"] else "-"})
+    st.dataframe(pd.DataFrame(sens), hide_index=True, width="stretch")
+
+    if st.button("run unit tests"):
+        out = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True, cwd=data.ROOT)
+        st.code(out.stdout.strip().splitlines()[-1] if out.stdout.strip() else out.stderr)

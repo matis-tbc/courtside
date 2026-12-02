@@ -1,0 +1,55 @@
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+import data
+
+APP = str(data.ROOT / "app.py")
+DEMO_EVENT = 18494784
+DEMO = {"x": 220, "loyalty": 0.5, "care_star": 1.0, "star_high": 0.9, "star_low": 0.5}
+
+
+def run_app():
+    return AppTest.from_file(APP, default_timeout=120).run()
+
+
+def slider(at, label):
+    return next(s for s in at.slider if s.label == label)
+
+
+def demo_row(at):
+    table = at.dataframe[0].value
+    return table[table["game"].str.contains("Lakers")].iloc[0]
+
+
+def test_all_tabs_render():
+    at = run_app()
+    assert not at.exception
+    assert [t.label for t in at.tabs] == ["season planner", "buy now or wait", "how we verified it"]
+    assert len(at.metric) == 3
+    checks = at.dataframe[-2].value
+    assert len(checks) == 10
+
+
+@pytest.mark.skipif(not data.BASELINE.exists(), reason="demo profile is pinned on the frozen baseline")
+def test_demo_flip():
+    at = run_app()
+    slider(at, "a regular nuggets game is worth $X to me").set_value(DEMO["x"])
+    slider(at, "loyalty").set_value(DEMO["loyalty"])
+    slider(at, "care about visiting stars").set_value(DEMO["care_star"])
+    games = data.build_games(data.load_games(), pd.read_csv(data.BASELINE))
+    at.selectbox[0].set_value([g.event_id for g in games].index(DEMO_EVENT))
+    at.run()
+    star = f"star_{DEMO_EVENT}"
+    at.slider(key=star).set_value(DEMO["star_high"]).run()
+    assert not at.exception
+    assert at.warning and at.warning[0].value.startswith("WAIT")
+    before = demo_row(at)
+    objective_before = at.metric[0].value
+
+    at.slider(key=star).set_value(DEMO["star_low"]).run()
+    assert at.error and at.error[0].value.startswith("SKIP")
+    after = demo_row(at)
+    assert after["verdict"] == "SKIP" and after["in plan"] == ""
+    if before["in plan"] == "yes":
+        assert at.metric[0].value != objective_before
