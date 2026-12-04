@@ -1,0 +1,63 @@
+import pytest
+
+import analysis as a
+import data
+import engine
+import optimizer
+
+
+@pytest.fixture(scope="module")
+def setup():
+    prices = data.load_prices()
+    baseline, _ = data.load_baseline(prices)
+    games = data.build_games(data.load_games(), baseline)
+    fan, market = engine.Fan(), engine.Market()
+    draws = {g.event_id: engine.simulate_game(g.event_id, g.d0, engine.N_DRAWS) for g in games}
+    results = [engine.evaluate_game(g, fan, market, 70, draws[g.event_id]) for g in games]
+    return games, fan, market, draws, results
+
+
+def test_courtside_row_matches_the_season_plan(setup):
+    games, fan, market, draws, results = setup
+    rows = engine.season_rows(results)
+    plan = optimizer.plan_season(rows, 600, 4)
+    cmp = a.compare_strategies(results, 600, 4)
+    assert cmp["courtside"]["objective"] == plan["objective"]
+    assert set(cmp) == {label for label, _ in a.STRATEGIES}
+
+
+def test_strategies_respect_budget_and_cap(setup):
+    *_, results = setup
+    for budget, cap in ((200, 2), (600, 4), (2000, 7)):
+        for s in a.compare_strategies(results, budget, cap).values():
+            assert s["spend"] <= budget + 0.005 and s["games"] <= cap
+
+
+def test_buy_today_never_misses(setup):
+    *_, results = setup
+    assert a.compare_strategies(results, 2000, 7)["buy every game today"]["missed"] == 0
+
+
+def test_strategy_plan_drops_losing_games(setup):
+    *_, results = setup
+    for r in results:
+        p = a.strategy_plan(r, "buy today")
+        assert p is None or p["es"] > 0
+
+
+def test_scenarios_run_and_budget_moves_the_plan(setup):
+    games, fan, market, draws, _ = setup
+    rows = a.run_scenarios(games, a.scenario_list(fan, market, 70, 600, 4),
+                           lambda e, d0: draws[e])
+    by = {r["scenario"]: r for r in rows}
+    assert len(rows) == 8
+    assert by["budget $300"]["expected surplus"] <= by["current settings"]["expected surplus"] <= by["budget $900"]["expected surplus"]
+    assert by["budget $300"]["expected spend"] <= 300 + 0.005
+
+
+def test_measured_sigma_adds_a_row(setup):
+    games, fan, market, draws, _ = setup
+    snap = {"early": {"n": 10, "var": 0.01}, "late": {"n": 5, "var": 0.04}}
+    s = a.scenario_list(fan, market, 70, 600, 4, snap)
+    assert len(s) == 9 and s[-1][2].sigma_early == pytest.approx(0.1)
+    assert a.measured_sigma({}) is None

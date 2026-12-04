@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import analysis
 import data
 import engine
 import optimizer
@@ -111,6 +112,28 @@ with tab1:
             high = f"${rng['high']:,.0f}" + (" or more" if rng["high_open"] else "")
             st.write(f"${rng['dual']:,.2f} per $1 holds from about {low} to {high} (to the nearest $10)")
             st.line_chart(pd.DataFrame(rng["sweep"], columns=["budget", "shadow price"]).set_index("budget"))
+
+    st.subheader("against simple strategies")
+    cmp = analysis.compare_strategies(results, budget, int(max_games))
+    st.dataframe(pd.DataFrame([{
+        "strategy": label,
+        "expected surplus": money(s["objective"]),
+        "expected spend": money(s["spend"]),
+        "games": s["games"],
+        "games expected to be missed": f"{s['missed']:.2f}",
+        "lowest confidence in the plan": "-" if s["min_conf"] is None else f"{s['min_conf']:.0%}",
+        "chance over budget": f"{s['over']:.1%}",
+    } for label, s in cmp.items()]), hide_index=True, width="stretch")
+    best = max(v["objective"] for k, v in cmp.items() if k != "courtside")
+    st.caption(f"same games, budget and game limit for every strategy; the simple ones skip only games they expect to lose money on "
+               f"and ignore the confidence floor. courtside vs the best simple strategy: {money(cmp['courtside']['objective'] - best)}")
+
+    st.subheader("what-if scenarios")
+    scen = pd.DataFrame(analysis.run_scenarios(
+        games, analysis.scenario_list(fan, market, floor, budget, int(max_games), sc), draws_for))
+    st.dataframe(scen, hide_index=True, width="stretch")
+    st.caption("each row changes your current settings as its name says and re-runs the whole model")
+    st.download_button("download scenarios (csv)", scen.to_csv(index=False), "courtside_scenarios.csv", "text/csv")
 
 with tab2:
     pick = st.selectbox("game", range(len(games)), format_func=lambda i: game_label(games[i]))

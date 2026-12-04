@@ -1,0 +1,91 @@
+import math
+from dataclasses import replace
+
+import engine
+import optimizer
+
+STRATEGIES = [
+    ("courtside", None),
+    ("buy every game today", "buy today"),
+    ("always wait to 1 day out", "buy 1 day out"),
+]
+
+
+def strategy_plan(result, plan_name):
+    if plan_name is None:
+        return result["rec"]
+    by_name = {p["name"]: p for p in result["plans"]}
+    plan = by_name.get(plan_name, by_name["buy today"])
+    # a simple strategy still never buys a game it expects to lose money on
+    return plan if plan["es"] > 0 else None
+
+
+def plan_rows(results, plans):
+    return [(r["game"].event_id, round(p["es"], 2) if p else 0.0, round(p["ep"], 2) if p else 0.0, p is None)
+            for r, p in zip(results, plans)]
+
+
+def season_summary(results, plans, budget, max_games):
+    rows = plan_rows(results, plans)
+    season = optimizer.plan_season(rows, budget, max_games)
+    picked = [p for r, p in zip(results, plans) if r["game"].event_id in season["picks"]]
+    return {
+        "picks": season["picks"],
+        "objective": season["objective"],
+        "spend": season["spend"],
+        "games": len(picked),
+        "missed": sum(p["miss"] for p in picked),
+        "over": optimizer.overspend_prob([p["paid"] for p in picked], budget),
+        "min_conf": min((p["conf"] for p in picked), default=None),
+        "dual": optimizer.budget_dual(rows, budget, max_games),
+    }
+
+
+def compare_strategies(results, budget, max_games):
+    return {label: season_summary(results, [strategy_plan(r, name) for r in results], budget, max_games)
+            for label, name in STRATEGIES}
+
+
+def measured_sigma(snapshot):
+    early, late = snapshot.get("early"), snapshot.get("late")
+    if not early or not late or not early.get("n") or not late.get("n"):
+        return None
+    return math.sqrt(early["var"]), math.sqrt(late["var"])
+
+
+def scenario_list(fan, market, floor, budget, max_games, snapshot=None):
+    half, more = round(budget * 0.5), round(budget * 1.5)
+    out = [
+        ("current settings", fan, market, floor, budget, max_games),
+        (f"budget ${half:,}", fan, market, floor, half, max_games),
+        (f"budget ${more:,}", fan, market, floor, more, max_games),
+        ("price decline 20%", fan, engine.with_market(market, decline=0.20), floor, budget, max_games),
+        ("price decline 50%", fan, engine.with_market(market, decline=0.50), floor, budget, max_games),
+        ("confidence floor 50%", fan, market, 50, budget, max_games),
+        ("confidence floor 90%", fan, market, 90, budget, max_games),
+        ("star-focused fan, $350 budget", replace(fan, care_star=1.0), market, floor, 350, max_games),
+    ]
+    sig = measured_sigma(snapshot or {})
+    if sig:
+        out.append((f"price swings as measured so far ({sig[0]:.2f} / {sig[1]:.2f})",
+                    fan, engine.with_market(market, sigma_early=sig[0], sigma_late=sig[1]), floor, budget, max_games))
+    return out
+
+
+def run_scenarios(games, scenarios, draws_fn):
+    rows = []
+    for label, fan, market, floor, budget, max_games in scenarios:
+        results = [engine.evaluate_game(g, fan, market, floor, draws_fn(g.event_id, g.d0)) for g in games]
+        s = season_summary(results, [r["rec"] for r in results], budget, max_games)
+        names = [r["game"].opponent for r in results if r["game"].event_id in s["picks"]]
+        verdicts = [r["verdict"].split(":")[0] for r in results]
+        rows.append({
+            "scenario": label,
+            "buy now / wait / skip": f"{verdicts.count('BUY NOW')} / {verdicts.count('WAIT')} / {verdicts.count('SKIP')}",
+            "games picked": ", ".join(names) if names else "none",
+            "expected surplus": s["objective"],
+            "expected spend": s["spend"],
+            "budget shadow price": round(s["dual"], 2),
+            "chance over budget": round(s["over"], 3),
+        })
+    return rows
