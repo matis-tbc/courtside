@@ -29,7 +29,7 @@ def demo_row(at):
 def test_all_tabs_render():
     at = run_app()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["season planner", "buy now or wait", "how we verified it"]
+    assert [t.label for t in at.tabs] == ["your plan", "one game up close", "compare and what-ifs", "how we checked it"]
     assert len(at.metric) == 4
     assert len(season_table(at)) == 7
     assert at.subheader[0].value.startswith("your plan")

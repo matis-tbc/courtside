@@ -131,6 +131,20 @@ SURPLUS_HELP = ("what the games are worth to you minus what you pay, averaged ov
 DUAL_HELP = ("how much more value an extra $1 of budget would add; $0 means the budget isn't what's holding you back "
              "(from the lp relaxation)")
 
+PROVES = [
+    "the python optimizer and excel solver pick the same games",
+    "the price simulation is coded right",
+    "the simulated price drop is the one we put in",
+    "our assumed price moves look like real seatgeek price moves",
+    "each piece of the code gives known answers",
+    "the simulated plans match exact formulas, so the plan math is right",
+    "how the recommendation compares with simple rules for this game",
+    "simulation noise isn't driving the verdict",
+    "the integer program finds the true best set of games",
+    "the predicted price range catches real later prices",
+    "the plan stays within the budget and game limit and never picks a skip game",
+]
+
 VERDICT_COLORS = {"BUY NOW": "#2e9e5b", "WAIT": "#d49a1f", "SKIP": "#c0504d"}
 
 
@@ -207,7 +221,7 @@ if provisional:
     st.info(f"provisional: {provisional} prices, modeled as if you were buying on {data.BASELINE_DATE} "
             "(days out count from that date); the frozen baseline replaces them on that day")
 
-tab1, tab2, tab3 = st.tabs(["season planner", "buy now or wait", "how we verified it"])
+tab1, tab2, tab_cmp, tab3 = st.tabs(["your plan", "one game up close", "compare and what-ifs", "how we checked it"])
 
 with tab1:
     picked = [r for r in results if r["game"].event_id in season["picks"]]
@@ -239,12 +253,10 @@ with tab1:
                  f"(expected surplus). there's a {over:.0%} chance the real total goes over budget.")
 
     with st.expander(f"all {len(games)} games"):
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3 = st.columns(3)
         c1.metric("value left over (expected surplus)", money(season["objective"]), help=SURPLUS_HELP)
         c2.metric("games in the plan", f"{len(picked)} of {len(games)}")
         c3.metric("likely total spend (expected spend)", money(season["spend"]), help=f"of your ${budget:,} budget")
-        dual = optimizer.budget_dual(rows, budget, int(max_games))
-        c4.metric("value of one more budget dollar (shadow price)", f"${dual:,.2f} per $1", help=DUAL_HELP)
         table = pd.DataFrame([{
             "game": game_label(r["game"]),
             "verdict": short_verdict(r),
@@ -255,44 +267,6 @@ with tab1:
         } for r in results])
         st.dataframe(table.style.map(color_verdict, subset=["verdict"]), hide_index=True, width="stretch",
                      height=table_height(table))
-    with st.expander("budget details"):
-        st.write(f"chance the real spend goes over budget: {over:.1%} (the budget holds on average, wait plans pay a random price)")
-        if st.toggle("find the budget range for this shadow price"):
-            rng = optimizer.budget_range(rows, budget, int(max_games))
-            low = f"${rng['low']:,.0f}" + (" or less" if rng["low_open"] else "")
-            high = f"${rng['high']:,.0f}" + (" or more" if rng["high_open"] else "")
-            st.write(f"${rng['dual']:,.2f} per $1 holds from about {low} to {high} (to the nearest $10)")
-            st.line_chart(pd.DataFrame(rng["sweep"], columns=["budget", "shadow price"]).set_index("budget"))
-
-    st.subheader("against simple strategies")
-    cmp = analysis.compare_strategies(results, budget, int(max_games))
-    st.dataframe(pd.DataFrame([{
-        "strategy": label,
-        "value left over (expected surplus)": money(s["objective"]),
-        "likely total spend (expected spend)": money(s["spend"]),
-        "games": s["games"],
-        "games likely missed (sold out)": f"{s['missed']:.2f}",
-        "lowest chance it works out (confidence)": "-" if s["min_conf"] is None else f"{s['min_conf']:.0%}",
-        "chance over budget": f"{s['over']:.1%}",
-    } for label, s in cmp.items()]), hide_index=True, width="stretch")
-    ct, today, wait = cmp["courtside"], cmp["buy every game today"], cmp["always wait to 1 day out"]
-    st.caption(f"same games, budget and game limit for every strategy; the simple ones skip only games they expect to lose money on "
-               f"and ignore how sure you need to be. courtside vs buying everything today: {money(ct['objective'] - today['objective'])} more "
-               f"value left over. vs always waiting: {money(ct['objective'] - wait['objective'])} more, with "
-               f"{wait['missed'] - ct['missed']:.2f} fewer games likely missed.")
-
-    st.subheader("what-if scenarios")
-    scen = pd.DataFrame(analysis.run_scenarios(
-        games, analysis.scenario_list(fan, market, floor, budget, int(max_games), sc), draws_for))
-    st.dataframe(scen, hide_index=True, width="stretch", height=table_height(scen), column_config={
-        "expected surplus": st.column_config.NumberColumn("value left over (expected surplus)", format="$%.2f"),
-        "expected spend": st.column_config.NumberColumn("likely total spend (expected spend)", format="$%.2f"),
-        "budget shadow price": st.column_config.NumberColumn("value of one more budget dollar (shadow price)", format="$%.2f"),
-        "chance over budget": st.column_config.NumberColumn(format="percent"),
-    })
-    st.caption("each row changes your current settings as its name says and re-runs the whole model")
-    st.download_button("download scenarios (csv)", scen.to_csv(index=False), "courtside_scenarios.csv", "text/csv")
-
 with tab2:
     pick = st.selectbox("game", range(len(games)), format_func=lambda i: game_label(games[i]))
     g = games[pick]
@@ -380,6 +354,56 @@ with tab2:
         } for p in plans]), hide_index=True, width="stretch")
         st.write(f"today's median price {money(g.p0)}, {g.d0} days out, {engine.N_DRAWS:,} simulated paths (seed {engine.seed_for(g.event_id)})")
 
+with tab_cmp:
+    st.subheader("your budget")
+    dual = optimizer.budget_dual(rows, budget, int(max_games))
+    st.metric("value of one more budget dollar (shadow price)", f"${dual:,.2f} per $1", help=DUAL_HELP)
+    st.write(f"chance the real spend goes over budget: {over:.1%} (the budget holds on average; wait plans pay a random price)")
+    with st.expander("budget range for this shadow price"):
+        if st.toggle("find the budget range for this shadow price"):
+            rng = optimizer.budget_range(rows, budget, int(max_games))
+            low = f"${rng['low']:,.0f}" + (" or less" if rng["low_open"] else "")
+            high = f"${rng['high']:,.0f}" + (" or more" if rng["high_open"] else "")
+            st.write(f"${rng['dual']:,.2f} per $1 holds from about {low} to {high} (to the nearest $10)")
+            st.line_chart(pd.DataFrame(rng["sweep"], columns=["budget", "shadow price"]).set_index("budget"))
+
+    st.subheader("against simple strategies")
+    cmp = analysis.compare_strategies(results, budget, int(max_games))
+    ct, today, wait = cmp["courtside"], cmp["buy every game today"], cmp["always wait to 1 day out"]
+    gain_today, gain_wait = ct["objective"] - today["objective"], ct["objective"] - wait["objective"]
+    same = abs(gain_wait) < 0.02 * max(ct["objective"], 1)
+    st.write(f"**takeaway:** following courtside instead of buying everything today keeps about {dollars(gain_today)} more value. "
+             + (f"against always waiting the value is about the same ({money(gain_wait)}), "
+                if same else f"against always waiting it keeps {money(gain_wait)} more, ")
+             + f"and courtside expects {wait['missed'] - ct['missed']:.2f} fewer games lost to sellouts.")
+    st.dataframe(pd.DataFrame([{
+        "strategy": label,
+        "value left over (expected surplus)": money(s["objective"]),
+        "likely total spend (expected spend)": money(s["spend"]),
+        "games": s["games"],
+        "games likely missed (sold out)": f"{s['missed']:.2f}",
+        "lowest chance it works out (confidence)": "-" if s["min_conf"] is None else f"{s['min_conf']:.0%}",
+        "chance over budget": f"{s['over']:.1%}",
+    } for label, s in cmp.items()]), hide_index=True, width="stretch")
+    st.caption("same games, budget and game limit for every strategy; the simple ones skip only games they expect to "
+               "lose money on and ignore how sure you need to be")
+
+    st.subheader("what-if scenarios")
+    scen = pd.DataFrame(analysis.run_scenarios(
+        games, analysis.scenario_list(fan, market, floor, budget, int(max_games), sc), draws_for))
+    base = scen.iloc[0]["games picked"]
+    changed = int((scen["games picked"] != base).sum())
+    st.write(f"**takeaway:** in {changed} of {len(scen) - 1} what-ifs the games you'd go to change; compare each row's "
+             "games and value left over with the first row to see which settings move the plan.")
+    st.dataframe(scen, hide_index=True, width="stretch", height=table_height(scen), column_config={
+        "expected surplus": st.column_config.NumberColumn("value left over (expected surplus)", format="$%.2f"),
+        "expected spend": st.column_config.NumberColumn("likely total spend (expected spend)", format="$%.2f"),
+        "budget shadow price": st.column_config.NumberColumn("value of one more budget dollar (shadow price)", format="$%.2f"),
+        "chance over budget": st.column_config.NumberColumn(format="percent"),
+    })
+    st.caption("each row changes your current settings as its name says and re-runs the whole model")
+    st.download_button("download scenarios (csv)", scen.to_csv(index=False), "courtside_scenarios.csv", "text/csv")
+
 with tab3:
     demo = games[pick]
     demo_r = results[pick]
@@ -429,9 +453,10 @@ with tab3:
     checks.append(("11. season plan obeys the constraints", "pass" if cc["passed"] else "fail",
                    "; ".join(f"{k}: {'yes' if v else 'no'}" for k, v in cc["tests"].items())))
     check_df = pd.DataFrame(checks, columns=["check", "result", "detail"])
+    check_df.insert(1, "what this proves", PROVES)
     st.dataframe(check_df.style.map(color_result, subset=["result"]), hide_index=True, width="stretch",
                  height=table_height(check_df))
-    st.caption(f"checks 7 and 8 use the game picked on the buy now or wait tab: {game_label(demo)}")
+    st.caption(f"checks 7 and 8 use the game picked on the one game up close tab: {game_label(demo)}")
 
     with st.expander("snapshot check details"):
         st.write(f"share of daily steps with no price change: early {sc['early']['zero_share']:.0%}, late {sc['late']['zero_share']:.0%}"
