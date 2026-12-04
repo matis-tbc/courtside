@@ -81,6 +81,14 @@ season = optimizer.plan_season(rows, budget, int(max_games))
 
 st.title("courtside")
 st.caption("buy nuggets tickets now, or wait?")
+with st.expander("how it works"):
+    st.markdown(
+        "1. set what a regular game is worth to you and what you care about in the sidebar.\n"
+        "2. for each home game the model starts from today's real seatgeek price and simulates "
+        f"{engine.N_DRAWS:,} ways the price could move until game day, including the chance tickets run out.\n"
+        "3. it compares buying today with waiting and keeps the best plan you can be confident in "
+        "(confidence = share of simulated futures where you get a seat and the game is worth more than you paid).\n"
+        "4. an integer program picks which games to go to within your budget and game limit.")
 if provisional:
     st.info(f"provisional: {provisional} prices, modeled as if you were buying on {data.BASELINE_DATE} "
             "(days out count from that date); the frozen baseline replaces them on that day")
