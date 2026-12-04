@@ -1,5 +1,6 @@
 import subprocess
 import sys
+from datetime import date, timedelta
 
 import altair as alt
 import numpy as np
@@ -43,6 +44,37 @@ def game_label(g):
     return f"{g.local_date}  {g.opponent}"
 
 
+def dollars(v):
+    return f"${v:,.0f}"
+
+
+def fmt_day(d):
+    return f"{d:%b} {d.day}"
+
+
+def game_day(g):
+    return date.fromisoformat(g.local_date)
+
+
+def buy_date(g, k):
+    # k days out, counted back from the game date
+    return fmt_day(game_day(g) - timedelta(days=k))
+
+
+BUY_DAY = fmt_day(date.fromisoformat(data.BASELINE_DATE))
+
+
+def action(r):
+    rec, g = r["rec"], r["game"]
+    if rec is None:
+        return "skip"
+    if rec["kind"] == "today":
+        return f"buy now ({BUY_DAY})"
+    if rec["kind"] == "day":
+        return f"buy on {buy_date(g, rec['arg'])}"
+    return f"price alert at {dollars(rec['arg'] * g.p0)}, buy by {buy_date(g, 1)} at the latest"
+
+
 def short_verdict(r):
     rec = r["rec"]
     if rec is None or rec["kind"] == "today":
@@ -57,6 +89,10 @@ VERDICT_COLORS = {"BUY NOW": "#2e9e5b", "WAIT": "#d49a1f", "SKIP": "#c0504d"}
 
 def color_verdict(v):
     return f"color: {VERDICT_COLORS.get(str(v).split(':')[0], 'inherit')}; font-weight: 600"
+
+
+def color_action(v):
+    return color_verdict("BUY NOW" if v.startswith("buy now") else "SKIP" if v == "skip" else "WAIT")
 
 
 def color_result(v):
@@ -124,26 +160,52 @@ tab1, tab2, tab3 = st.tabs(["season planner", "buy now or wait", "how we verifie
 
 with tab1:
     picked = [r for r in results if r["game"].event_id in season["picks"]]
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("expected surplus", money(season["objective"]),
-              help="value of the games minus what you expect to pay, averaged over the simulated futures")
-    c2.metric("games in the plan", f"{len(picked)} of {len(games)}")
-    c3.metric("expected spend", money(season["spend"]), help=f"of your ${budget:,} budget")
-    dual = optimizer.budget_dual(rows, budget, int(max_games))
-    c4.metric("budget shadow price", f"${dual:,.2f} per $1",
-              help="extra expected surplus from one more dollar of budget (from the lp relaxation)")
-    table = pd.DataFrame([{
-        "game": game_label(r["game"]),
-        "verdict": short_verdict(r),
-        "today's price": money(r["game"].p0),
-        "expected price paid": money(r["rec"]["ep"]) if r["rec"] else "-",
-        "expected surplus": money(r["rec"]["es"]) if r["rec"] else "-",
-        "in plan": "yes" if r["game"].event_id in season["picks"] else "",
-    } for r in results])
-    st.dataframe(table.style.map(color_verdict, subset=["verdict"]), hide_index=True, width="stretch",
-                 height=table_height(table))
-    with st.expander("details"):
-        over = optimizer.overspend_prob([r["rec"]["paid"] for r in picked], budget)
+    over = optimizer.overspend_prob([r["rec"]["paid"] for r in picked], budget)
+    if picked:
+        st.subheader(f"your plan: {len(picked)} of {len(games)} games, "
+                     f"about {dollars(season['spend'])} of your ${budget:,} budget")
+        plan_df = pd.DataFrame([{
+            "date": fmt_day(game_day(r["game"])),
+            "game": r["game"].opponent,
+            "what to do": action(r),
+            "price you'll likely pay": dollars(r["rec"]["ep"]),
+            "today's price": dollars(r["game"].p0),
+        } for r in picked])
+        st.dataframe(plan_df.style.map(color_action, subset=["what to do"]),
+                     hide_index=True, width="stretch", height=table_height(plan_df))
+    else:
+        st.subheader("your plan: no games")
+    skipped = [r["game"].opponent for r in results if r["rec"] is None]
+    left_out = [r["game"].opponent for r in results if r["rec"] is not None and r["game"].event_id not in season["picks"]]
+    if skipped:
+        st.write(f"**skipping:** {', '.join(skipped)}. at today's prices no way of buying is both likely enough "
+                 "to work out and worth what it would cost you.")
+    if left_out:
+        st.write(f"**left out to stay within your budget and game limit:** {', '.join(left_out)}.")
+    if picked:
+        st.write(f"across these {len(picked)} games you keep about {dollars(season['objective'])} of value beyond what you pay "
+                 f"(expected surplus). there's a {over:.0%} chance the real total goes over budget.")
+
+    with st.expander(f"all {len(games)} games"):
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("expected surplus", money(season["objective"]),
+                  help="value of the games minus what you expect to pay, averaged over the simulated futures")
+        c2.metric("games in the plan", f"{len(picked)} of {len(games)}")
+        c3.metric("expected spend", money(season["spend"]), help=f"of your ${budget:,} budget")
+        dual = optimizer.budget_dual(rows, budget, int(max_games))
+        c4.metric("budget shadow price", f"${dual:,.2f} per $1",
+                  help="extra expected surplus from one more dollar of budget (from the lp relaxation)")
+        table = pd.DataFrame([{
+            "game": game_label(r["game"]),
+            "verdict": short_verdict(r),
+            "today's price": money(r["game"].p0),
+            "expected price paid": money(r["rec"]["ep"]) if r["rec"] else "-",
+            "expected surplus": money(r["rec"]["es"]) if r["rec"] else "-",
+            "in plan": "yes" if r["game"].event_id in season["picks"] else "",
+        } for r in results])
+        st.dataframe(table.style.map(color_verdict, subset=["verdict"]), hide_index=True, width="stretch",
+                     height=table_height(table))
+    with st.expander("budget details"):
         st.write(f"chance the real spend goes over budget: {over:.1%} (the budget holds on average, wait plans pay a random price)")
         if st.toggle("find the budget range for this shadow price"):
             rng = optimizer.budget_range(rows, budget, int(max_games))

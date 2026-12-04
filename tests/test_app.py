@@ -17,8 +17,12 @@ def slider(at, label):
     return next(s for s in at.slider if s.label == label)
 
 
+def season_table(at):
+    return next(d.value for d in at.dataframe if "in plan" in d.value.columns)
+
+
 def demo_row(at):
-    table = at.dataframe[0].value
+    table = season_table(at)
     return table[table["game"].str.contains("Lakers")].iloc[0]
 
 
@@ -27,6 +31,8 @@ def test_all_tabs_render():
     assert not at.exception
     assert [t.label for t in at.tabs] == ["season planner", "buy now or wait", "how we verified it"]
     assert len(at.metric) == 4
+    assert len(season_table(at)) == 7
+    assert at.subheader[0].value.startswith("your plan")
     checks = at.dataframe[-2].value
     assert len(checks) == 11
     assert checks.iloc[-1]["result"] == "pass"
