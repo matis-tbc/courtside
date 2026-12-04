@@ -33,7 +33,20 @@ def plan_season(rows, budget, max_games):
         "picks": picks,
         "objective": round(sum(r[1] for r in chosen), 2),
         "spend": round(sum(r[2] for r in chosen), 2),
+        "x": {g: float(x[g].value() or 0.0) for g, *_ in rows},
     }
+
+
+def check_constraints(rows, season, budget, max_games, tol=1e-6):
+    skip = {r[0] for r in rows if r[3]}
+    xs = season["x"].values()
+    tests = {
+        "spend within budget": season["spend"] <= budget + 0.005,
+        "games within the limit": len(season["picks"]) <= max_games,
+        "no skip game picked": not skip & set(season["picks"]),
+        "every x is 0 or 1": all(min(abs(v), abs(v - 1)) <= tol for v in xs),
+    }
+    return {"passed": all(tests.values()), "tests": tests}
 
 
 def budget_dual(rows, budget, max_games):

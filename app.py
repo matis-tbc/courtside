@@ -241,6 +241,9 @@ with tab3:
     else:
         checks.append(("10. backtest", "pass" if bt["passed"] else "fail",
                        f"{bt['n']} games, 80% band coverage {bt['coverage']:.0%}, mean log error {bt['mean_log_error']:+.3f}"))
+    cc = optimizer.check_constraints(rows, season, budget, int(max_games))
+    checks.append(("11. season plan obeys the constraints", "pass" if cc["passed"] else "fail",
+                   "; ".join(f"{k}: {'yes' if v else 'no'}" for k, v in cc["tests"].items())))
     st.dataframe(pd.DataFrame(checks, columns=["check", "result", "detail"]), hide_index=True, width="stretch")
     st.caption(f"checks 7 and 8 use the game picked on the buy now or wait tab: {game_label(demo)}")
 

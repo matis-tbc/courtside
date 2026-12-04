@@ -28,7 +28,8 @@ def test_all_tabs_render():
     assert [t.label for t in at.tabs] == ["season planner", "buy now or wait", "how we verified it"]
     assert len(at.metric) == 3
     checks = at.dataframe[-2].value
-    assert len(checks) == 10
+    assert len(checks) == 11
+    assert checks.iloc[-1]["result"] == "pass"
 
 
 @pytest.mark.skipif(not data.BASELINE.exists(), reason="demo profile is pinned on the frozen baseline")

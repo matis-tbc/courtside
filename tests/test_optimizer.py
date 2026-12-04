@@ -68,3 +68,18 @@ def test_range_never_goes_below_zero():
         r = o.budget_range(rows, budget, 4)
         assert r["low"] >= 0 and all(b >= 0 for b, _ in r["sweep"])
         assert not r["low_open"]
+
+
+def test_constraints_hold_on_every_plan():
+    for budget in (0, 150, 450, 800):
+        for max_games in (1, 3, 7):
+            season = o.plan_season(ROWS, budget, max_games)
+            assert o.check_constraints(ROWS, season, budget, max_games)["passed"]
+
+
+def test_constraint_check_catches_a_bad_plan():
+    season = o.plan_season(ROWS, 600, 4)
+    bad = {**season, "picks": season["picks"] + [18494788], "spend": 10_000.0}
+    r = o.check_constraints(ROWS, bad, 600, 4)
+    assert not r["passed"]
+    assert not r["tests"]["spend within budget"] and not r["tests"]["no skip game picked"]
