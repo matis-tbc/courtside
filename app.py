@@ -41,7 +41,18 @@ def money(v):
 
 
 def game_label(g):
-    return f"{g.local_date}  {g.opponent}"
+    return f"{fmt_day(game_day(g))}  {g.opponent}"
+
+
+def action(r):
+    rec, g = r["rec"], r["game"]
+    if rec is None:
+        return "skip"
+    if rec["kind"] == "today":
+        return f"buy now ({BUY_DAY})"
+    if rec["kind"] == "day":
+        return f"buy on {buy_date(g, rec['arg'])}"
+    return f"price alert at {dollars(rec['arg'] * g.p0)}, buy by {buy_date(g, 1)} at the latest"
 
 
 def dollars(v):
@@ -64,25 +75,25 @@ def buy_date(g, k):
 BUY_DAY = fmt_day(date.fromisoformat(data.BASELINE_DATE))
 
 
-def action(r):
-    rec, g = r["rec"], r["game"]
-    if rec is None:
-        return "skip"
-    if rec["kind"] == "today":
-        return f"buy now ({BUY_DAY})"
-    if rec["kind"] == "day":
-        return f"buy on {buy_date(g, rec['arg'])}"
-    return f"price alert at {dollars(rec['arg'] * g.p0)}, buy by {buy_date(g, 1)} at the latest"
+def plan_name(p, g):
+    if p["kind"] == "today":
+        return f"buy today ({BUY_DAY})"
+    if p["kind"] == "day":
+        return f"buy on {buy_date(g, p['arg'])}"
+    return f"price alert at {dollars(p['arg'] * g.p0)}"
 
 
 def short_verdict(r):
     rec = r["rec"]
     if rec is None or rec["kind"] == "today":
         return r["verdict"]
-    if rec["kind"] == "threshold":
-        return f"WAIT: buy at or below ${rec['arg'] * r['game'].p0:,.0f}"
-    return r["verdict"]
+    return f"WAIT: {plan_name(rec, r['game'])}"
 
+
+SURPLUS_HELP = ("what the games are worth to you minus what you pay, averaged over the simulated price paths; "
+                "$0 for a game you miss because seats ran out")
+DUAL_HELP = ("how much more value an extra $1 of budget would add; $0 means the budget isn't what's holding you back "
+             "(from the lp relaxation)")
 
 VERDICT_COLORS = {"BUY NOW": "#2e9e5b", "WAIT": "#d49a1f", "SKIP": "#c0504d"}
 
@@ -109,20 +120,24 @@ if "p_star" not in st.session_state:
     st.session_state.p_star = {int(r.event_id): float(r.p_star_default) for r in games_df.itertuples()}
 
 with st.sidebar:
-    st.header("your fan profile")
-    x = st.slider("a regular nuggets game is worth $X to me", 50, 500, 200, 5,
-                  help="the most you would happily pay for an ordinary home game, before stars or promos")
-    loyalty = st.slider("loyalty", 0.0, 1.0, 0.5, 0.05, help="how big a nuggets fan you are; 0.5 is neutral, higher raises the value of every game")
-    care_star = st.slider("care about visiting stars", 0.0, 1.0, 0.5, 0.05,
-                          help="how much more a game is worth when the other team brings a star who actually plays")
-    care_promo = st.slider("promo nights", 0.0, 1.0, 0.5, 0.05, help="how much a giveaway or theme night adds")
+    st.header("about you")
+    st.caption("start here: set the first question; the rest can stay as they are")
+    x = st.slider("what would you pay for a regular nuggets game? ($)", 50, 500, 200, 5,
+                  help="the most you'd happily pay for an ordinary home game, before stars or promos (X in the model)")
+    loyalty = st.slider("how big a nuggets fan are you?", 0.0, 1.0, 0.5, 0.05,
+                        help="0 casual, 0.5 typical, 1 die-hard; higher raises the value of every game (loyalty)")
+    care_star = st.slider("do star players make a game worth more to you?", 0.0, 1.0, 0.5, 0.05,
+                          help="0 not at all, 1 a lot: how much more a game is worth when the other team brings a star who plays")
+    care_promo = st.slider("do giveaways and theme nights matter?", 0.0, 1.0, 0.5, 0.05,
+                           help="0 not at all, 1 a lot: how much a giveaway or theme night adds (promo nights)")
     with st.expander("travel"):
         travel = st.number_input("travel and parking per game ($)", 0.0, 200.0, 20.0, 5.0)
-    st.header("season limits")
+    st.header("your limits")
     budget = st.number_input("budget ($)", 0, 5000, 600, 50)
     max_games = st.number_input("max games", 1, 7, 4, 1)
-    floor = st.slider("confidence floor (%)", 0, 100, 70, 1,
-                      help="the lowest chance you accept that you get a seat and the game is worth what you paid")
+    floor = st.slider("how sure do you need to be? (%)", 0, 100, 70, 1,
+                      help="the app only recommends a way of buying that works out at least this often: "
+                           "you get a seat and the game is worth more than you paid (confidence floor)")
     with st.expander("market assumptions"):
         decline = st.slider("mean price decline, 30 days to game day (%)", 0, 60, 35, 1)
         late_risk = st.slider("late run-out risk, last 2 days (%)", 0, 40, 15, 1)
@@ -188,19 +203,17 @@ with tab1:
 
     with st.expander(f"all {len(games)} games"):
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("expected surplus", money(season["objective"]),
-                  help="value of the games minus what you expect to pay, averaged over the simulated futures")
+        c1.metric("value left over (expected surplus)", money(season["objective"]), help=SURPLUS_HELP)
         c2.metric("games in the plan", f"{len(picked)} of {len(games)}")
-        c3.metric("expected spend", money(season["spend"]), help=f"of your ${budget:,} budget")
+        c3.metric("likely total spend (expected spend)", money(season["spend"]), help=f"of your ${budget:,} budget")
         dual = optimizer.budget_dual(rows, budget, int(max_games))
-        c4.metric("budget shadow price", f"${dual:,.2f} per $1",
-                  help="extra expected surplus from one more dollar of budget (from the lp relaxation)")
+        c4.metric("value of one more budget dollar (shadow price)", f"${dual:,.2f} per $1", help=DUAL_HELP)
         table = pd.DataFrame([{
             "game": game_label(r["game"]),
             "verdict": short_verdict(r),
             "today's price": money(r["game"].p0),
-            "expected price paid": money(r["rec"]["ep"]) if r["rec"] else "-",
-            "expected surplus": money(r["rec"]["es"]) if r["rec"] else "-",
+            "price you'll likely pay (expected price paid)": money(r["rec"]["ep"]) if r["rec"] else "-",
+            "value left over (expected surplus)": money(r["rec"]["es"]) if r["rec"] else "-",
             "in plan": "yes" if r["game"].event_id in season["picks"] else "",
         } for r in results])
         st.dataframe(table.style.map(color_verdict, subset=["verdict"]), hide_index=True, width="stretch",
@@ -218,26 +231,26 @@ with tab1:
     cmp = analysis.compare_strategies(results, budget, int(max_games))
     st.dataframe(pd.DataFrame([{
         "strategy": label,
-        "expected surplus": money(s["objective"]),
-        "expected spend": money(s["spend"]),
+        "value left over (expected surplus)": money(s["objective"]),
+        "likely total spend (expected spend)": money(s["spend"]),
         "games": s["games"],
-        "games expected to be missed": f"{s['missed']:.2f}",
-        "lowest confidence in the plan": "-" if s["min_conf"] is None else f"{s['min_conf']:.0%}",
+        "games likely missed (sold out)": f"{s['missed']:.2f}",
+        "lowest chance it works out (confidence)": "-" if s["min_conf"] is None else f"{s['min_conf']:.0%}",
         "chance over budget": f"{s['over']:.1%}",
     } for label, s in cmp.items()]), hide_index=True, width="stretch")
     ct, today, wait = cmp["courtside"], cmp["buy every game today"], cmp["always wait to 1 day out"]
     st.caption(f"same games, budget and game limit for every strategy; the simple ones skip only games they expect to lose money on "
-               f"and ignore the confidence floor. courtside vs buying everything today: {money(ct['objective'] - today['objective'])} more "
-               f"expected surplus. vs always waiting: {money(ct['objective'] - wait['objective'])}, with "
-               f"{wait['missed'] - ct['missed']:.2f} fewer games expected to be missed.")
+               f"and ignore how sure you need to be. courtside vs buying everything today: {money(ct['objective'] - today['objective'])} more "
+               f"value left over. vs always waiting: {money(ct['objective'] - wait['objective'])} more, with "
+               f"{wait['missed'] - ct['missed']:.2f} fewer games likely missed.")
 
     st.subheader("what-if scenarios")
     scen = pd.DataFrame(analysis.run_scenarios(
         games, analysis.scenario_list(fan, market, floor, budget, int(max_games), sc), draws_for))
     st.dataframe(scen, hide_index=True, width="stretch", height=table_height(scen), column_config={
-        "expected surplus": st.column_config.NumberColumn(format="$%.2f"),
-        "expected spend": st.column_config.NumberColumn(format="$%.2f"),
-        "budget shadow price": st.column_config.NumberColumn(format="$%.2f"),
+        "expected surplus": st.column_config.NumberColumn("value left over (expected surplus)", format="$%.2f"),
+        "expected spend": st.column_config.NumberColumn("likely total spend (expected spend)", format="$%.2f"),
+        "budget shadow price": st.column_config.NumberColumn("value of one more budget dollar (shadow price)", format="$%.2f"),
         "chance over budget": st.column_config.NumberColumn(format="percent"),
     })
     st.caption("each row changes your current settings as its name says and re-runs the whole model")
@@ -256,15 +269,15 @@ with tab2:
             st.rerun()
     r = results[pick]
     rec = r["rec"]
-    note = " (borderline: confidence is within 2 standard errors of your floor)" if r["borderline"] else ""
+    note = " (borderline: the chance it works out is within 2 standard errors of your setting)" if r["borderline"] else ""
     if r["verdict"] == "SKIP":
-        st.error(f"SKIP: no plan clears your {floor}% confidence floor with a positive expected surplus{note}")
+        st.error(f"SKIP: no way of buying works out at least {floor}% of the time and leaves value over{note}")
     elif r["verdict"] == "BUY NOW":
-        st.success(f"BUY NOW at {money(g.p0)}{note}")
+        st.success(f"BUY NOW ({BUY_DAY}) at {money(g.p0)}{note}")
     else:
-        st.warning(r["verdict"] + note)
-        extra = "" if r["today_eligible"] else " (buying today does not clear your confidence floor)"
-        st.write(f"waiting is worth {money(r['w'])} in expected surplus over buying today{extra}")
+        st.warning(f"WAIT: {action(r)}{note}")
+        extra = "" if r["today_eligible"] else f" (buying today works out less than {floor}% of the time)"
+        st.write(f"waiting leaves {money(r['w'])} more value over (expected surplus) than buying today{extra}")
 
     days = np.arange(g.d0, 0, -1)
     band = pd.DataFrame({
@@ -287,10 +300,10 @@ with tab2:
     if r["threshold_row"]:
         shown.append(r["threshold_row"])
     plan_table = pd.DataFrame([{
-        "plan": p["name"] if p["kind"] != "threshold" else f"wait for ${p['arg'] * g.p0:,.0f} ({p['name']})",
-        "expected surplus": money(p["es"]),
-        "expected price paid": money(p["ep"]),
-        "confidence": f"{p['conf']:.0%}" + ("" if p["eligible"] else " (below your floor)" if p["conf"] < floor / 100 else " (loses money)"),
+        "way of buying": plan_name(p, g),
+        "value left over (expected surplus)": money(p["es"]),
+        "price you'll likely pay (expected price paid)": money(p["ep"]),
+        "chance it works out (confidence)": f"{p['conf']:.0%}" + ("" if p["eligible"] else " (below your setting)" if p["conf"] < floor / 100 else " (loses money)"),
         "recommended": "yes" if rec is not None and p is rec else "",
     } for p in shown])
     st.dataframe(plan_table, hide_index=True, width="stretch", height=table_height(plan_table))
@@ -382,7 +395,7 @@ with tab3:
         ("daily risk 1%", engine.with_market(market, daily_risk=0.01)),
     ]:
         s = engine.evaluate_game(demo, fan, m, floor, draws_for(demo.event_id, demo.d0))
-        sens.append({"setting": label, "verdict": s["verdict"], "expected surplus": money(s["rec"]["es"]) if s["rec"] else "-"})
+        sens.append({"setting": label, "verdict": short_verdict(s), "value left over (expected surplus)": money(s["rec"]["es"]) if s["rec"] else "-"})
     st.dataframe(pd.DataFrame(sens), hide_index=True, width="stretch")
 
     if st.button("run unit tests"):

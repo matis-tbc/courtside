@@ -41,9 +41,9 @@ def test_all_tabs_render():
 @pytest.mark.skipif(not data.BASELINE.exists(), reason="demo profile is pinned on the frozen baseline")
 def test_demo_flip():
     at = run_app()
-    slider(at, "a regular nuggets game is worth $X to me").set_value(DEMO["x"])
-    slider(at, "loyalty").set_value(DEMO["loyalty"])
-    slider(at, "care about visiting stars").set_value(DEMO["care_star"])
+    slider(at, "what would you pay for a regular nuggets game? ($)").set_value(DEMO["x"])
+    slider(at, "how big a nuggets fan are you?").set_value(DEMO["loyalty"])
+    slider(at, "do star players make a game worth more to you?").set_value(DEMO["care_star"])
     games = data.build_games(data.load_games(), pd.read_csv(data.BASELINE))
     at.selectbox[0].set_value([g.event_id for g in games].index(DEMO_EVENT))
     at.run()
