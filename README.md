@@ -4,19 +4,22 @@ a decision tool for one denver nuggets fan: for each home game within 30 days of
 
 ## run it
 
-needs [uv](https://docs.astral.sh/uv/). from this folder:
+with [uv](https://docs.astral.sh/uv/), from this folder (uv installs python 3.12 and the packages on first run):
 
 ```
 uv run streamlit run app.py
 ```
 
-uv installs python 3.12 and the packages on first run. the app runs offline from the files in this folder.
-
-## tests
+or with python 3.12 or 3.13 and pip:
 
 ```
-uv run pytest
+python -m venv .venv
+source .venv/bin/activate        # windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py
 ```
+
+the app opens in your browser and runs offline from the files in this folder. tests: `uv run pytest`, or `pip install pytest` then `python -m pytest`.
 
 ## data
 

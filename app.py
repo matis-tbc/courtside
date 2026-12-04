@@ -274,4 +274,7 @@ with tab3:
 
     if st.button("run unit tests"):
         out = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True, cwd=data.ROOT)
-        st.code(out.stdout.strip().splitlines()[-1] if out.stdout.strip() else out.stderr)
+        if "No module named pytest" in out.stderr:
+            st.info("pytest is not installed here: run pip install pytest, then python -m pytest")
+        else:
+            st.code(out.stdout.strip().splitlines()[-1] if out.stdout.strip() else out.stderr)
