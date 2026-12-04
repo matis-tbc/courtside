@@ -37,7 +37,7 @@ def evaluate(games, fan, market, floor):
 
 
 def money(v):
-    return "-" if v is None else f"${v:,.2f}"
+    return "-" if v is None else f"-${-v:,.2f}" if v < 0 else f"${v:,.2f}"
 
 
 def game_label(g):
@@ -81,6 +81,42 @@ def plan_name(p, g):
     if p["kind"] == "day":
         return f"buy on {buy_date(g, p['arg'])}"
     return f"price alert at {dollars(p['arg'] * g.p0)}"
+
+
+def seat_price(p):
+    # price if you get a seat; expected price paid counts $0 for a sellout
+    return p["ep"] / (1 - p["miss"]) if p["miss"] < 1 else None
+
+
+def why(r, floor, decline):
+    rec, g, plans = r["rec"], r["game"], r["plans"]
+    today = plans[0]
+    waits = [p for p in plans[1:] if p["eligible"]]
+    if rec is None:
+        best = max(plans, key=lambda p: p["es"])
+        worth = float(r["value"].mean())
+        gap = "is less than" if worth < g.p0 else "is close to"
+        return (f"why: what this game is worth to you (about {dollars(worth)}) {gap} today's price of {dollars(g.p0)}. "
+                f"the best option, {plan_name(best, g)}, leaves {money(best['es'])} and works out {best['conf']:.0%} "
+                f"of the time; nothing both works out at least {floor}% of the time and leaves value over.")
+    if rec["kind"] == "today":
+        if not waits:
+            return f"why: no waiting plan works out at least {floor}% of the time, so buy while seats are sure."
+        best = max(waits, key=lambda p: p["es"])
+        return (f"why: waiting doesn't pay enough here. the best waiting plan, {plan_name(best, g)}, leaves {money(best['es'])} vs "
+                f"{money(today['es'])} for buying today: not a clear enough gain (more than 2 standard errors) "
+                "to risk seats running out.")
+    cost = seat_price(rec)
+    text = (f"why: the model expects prices to fall about {decline}% over the month, most of it in the last 3 days. "
+            f"if you get a seat, waiting costs about {dollars(cost)} instead of {dollars(g.p0)} today. "
+            f"the risk is that seats run out first ({rec['miss']:.0%} of simulated futures). counting that risk, "
+            f"waiting leaves {money(r['w'])} more value over (expected surplus) than buying today and works out "
+            f"{rec['conf']:.0%} of the time")
+    if today["es"] <= 0:
+        text += f"; buying today would cost more than the game is worth to you"
+    elif not r["today_eligible"]:
+        text += f"; buying today works out only {today['conf']:.0%} of the time"
+    return text + "."
 
 
 def short_verdict(r):
@@ -183,8 +219,9 @@ with tab1:
             "date": fmt_day(game_day(r["game"])),
             "game": r["game"].opponent,
             "what to do": action(r),
-            "price you'll likely pay": dollars(r["rec"]["ep"]),
+            "likely price if you get a seat": dollars(seat_price(r["rec"])),
             "today's price": dollars(r["game"].p0),
+            "chance seats run out first": f"{r['rec']['miss']:.0%}",
         } for r in picked])
         st.dataframe(plan_df.style.map(color_action, subset=["what to do"]),
                      hide_index=True, width="stretch", height=table_height(plan_df))
@@ -276,24 +313,47 @@ with tab2:
         st.success(f"BUY NOW ({BUY_DAY}) at {money(g.p0)}{note}")
     else:
         st.warning(f"WAIT: {action(r)}{note}")
-        extra = "" if r["today_eligible"] else f" (buying today works out less than {floor}% of the time)"
-        st.write(f"waiting leaves {money(r['w'])} more value over (expected surplus) than buying today{extra}")
+    st.write(why(r, floor, decline))
 
     days = np.arange(g.d0, 0, -1)
+    when = [game_day(g) - timedelta(days=int(k)) for k in days]
     band = pd.DataFrame({
-        "days out": days,
-        "p10": np.percentile(r["paths"][:, days], 10, axis=0),
-        "median": np.percentile(r["paths"][:, days], 50, axis=0),
-        "p90": np.percentile(r["paths"][:, days], 90, axis=0),
-        "your value": float(r["value"].mean()),
+        "date": pd.to_datetime(when),
+        "low": np.percentile(r["paths"][:, days], 10, axis=0),
+        "high": np.percentile(r["paths"][:, days], 90, axis=0),
+        "series": "80% of simulated prices",
     })
-    xenc = alt.X("days out:Q", scale=alt.Scale(reverse=True), axis=alt.Axis(tickMinStep=1, format="d"))
-    area = alt.Chart(band).mark_area(opacity=0.25).encode(
-        x=xenc, y=alt.Y("p10:Q", title="price ($)", scale=alt.Scale(zero=False)), y2="p90:Q")
-    mid = alt.Chart(band).mark_line().encode(x=xenc, y="median:Q")
-    val = alt.Chart(band).mark_line(strokeDash=[6, 4], color="orange").encode(x=xenc, y="your value:Q")
-    st.altair_chart(area + mid + val, width="stretch")
-    st.caption("shaded: 80% of simulated prices; line: median price; dashed: your average value for this game")
+    lines = pd.concat([
+        pd.DataFrame({"date": pd.to_datetime(when), "price": np.percentile(r["paths"][:, days], 50, axis=0),
+                      "series": "middle simulated price"}),
+        pd.DataFrame({"date": pd.to_datetime(when), "price": float(r["value"].mean()),
+                      "series": "what it's worth to you"}),
+    ])
+    names = ["80% of simulated prices", "middle simulated price", "what it's worth to you"]
+    color = alt.Color("series:N", title=None, legend=alt.Legend(orient="bottom"),
+                      scale=alt.Scale(domain=names, range=["#9ecae9", "#1f77b4", "orange"]))
+    xenc = alt.X("date:T", title=None, axis=alt.Axis(format="%b %d", tickCount="day"))
+    layers = [
+        alt.Chart(band).mark_area(opacity=0.35).encode(
+            x=xenc, y=alt.Y("low:Q", title="price ($)", scale=alt.Scale(zero=False)), y2="high:Q", color=color),
+        alt.Chart(lines).mark_line().encode(
+            x=xenc, y="price:Q", color=color,
+            strokeDash=alt.StrokeDash("series:N", legend=None, scale=alt.Scale(domain=names, range=[[1, 0], [1, 0], [6, 4]]))),
+    ]
+    marks = [{"date": pd.Timestamp(when[0]), "price": g.p0, "label": f"today {dollars(g.p0)}"}]
+    if rec is not None and rec["kind"] == "day":
+        k = rec["arg"]
+        marks.append({"date": pd.Timestamp(game_day(g) - timedelta(days=k)),
+                      "price": float(np.percentile(r["paths"][:, k], 50)), "label": f"buy on {buy_date(g, k)}"})
+    if rec is not None and rec["kind"] == "threshold":
+        alert = pd.DataFrame({"price": [rec["arg"] * g.p0], "label": [f"price alert {dollars(rec['arg'] * g.p0)}"]})
+        layers.append(alt.Chart(alert).mark_rule(color="#2e9e5b", strokeDash=[2, 2]).encode(y="price:Q"))
+        layers.append(alt.Chart(alert).mark_text(align="left", dx=4, dy=-7, color="#2e9e5b").encode(
+            y="price:Q", text="label:N", x=alt.value(0)))
+    mk = pd.DataFrame(marks)
+    layers.append(alt.Chart(mk).mark_point(filled=True, size=70, color="#2e9e5b").encode(x=xenc, y="price:Q"))
+    layers.append(alt.Chart(mk).mark_text(dy=-12, color="#2e9e5b").encode(x=xenc, y="price:Q", text="label:N"))
+    st.altair_chart(alt.layer(*layers), width="stretch")
 
     plans = r["plans"]
     shown = [p for p in plans if p["kind"] != "threshold"]
