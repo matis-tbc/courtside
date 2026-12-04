@@ -43,6 +43,30 @@ def game_label(g):
     return f"{g.local_date}  {g.opponent}"
 
 
+def short_verdict(r):
+    rec = r["rec"]
+    if rec is None or rec["kind"] == "today":
+        return r["verdict"]
+    if rec["kind"] == "threshold":
+        return f"WAIT: buy at or below ${rec['arg'] * r['game'].p0:,.0f}"
+    return r["verdict"]
+
+
+VERDICT_COLORS = {"BUY NOW": "#2e9e5b", "WAIT": "#d49a1f", "SKIP": "#c0504d"}
+
+
+def color_verdict(v):
+    return f"color: {VERDICT_COLORS.get(str(v).split(':')[0], 'inherit')}; font-weight: 600"
+
+
+def color_result(v):
+    return {"pass": "color: #2e9e5b; font-weight: 600", "fail": "color: #c0504d; font-weight: 600"}.get(v, "")
+
+
+def table_height(df):
+    return 38 + 35 * len(df)
+
+
 games_df, prices, baseline, provisional = load_inputs()
 
 if "p_star" not in st.session_state:
@@ -50,16 +74,19 @@ if "p_star" not in st.session_state:
 
 with st.sidebar:
     st.header("your fan profile")
-    x = st.slider("a regular nuggets game is worth $X to me", 50, 500, 200, 5)
-    loyalty = st.slider("loyalty", 0.0, 1.0, 0.5, 0.05)
-    care_star = st.slider("care about visiting stars", 0.0, 1.0, 0.5, 0.05)
-    care_promo = st.slider("promo nights", 0.0, 1.0, 0.5, 0.05)
+    x = st.slider("a regular nuggets game is worth $X to me", 50, 500, 200, 5,
+                  help="the most you would happily pay for an ordinary home game, before stars or promos")
+    loyalty = st.slider("loyalty", 0.0, 1.0, 0.5, 0.05, help="how big a nuggets fan you are; 0.5 is neutral, higher raises the value of every game")
+    care_star = st.slider("care about visiting stars", 0.0, 1.0, 0.5, 0.05,
+                          help="how much more a game is worth when the other team brings a star who actually plays")
+    care_promo = st.slider("promo nights", 0.0, 1.0, 0.5, 0.05, help="how much a giveaway or theme night adds")
     with st.expander("travel"):
         travel = st.number_input("travel and parking per game ($)", 0.0, 200.0, 20.0, 5.0)
     st.header("season limits")
     budget = st.number_input("budget ($)", 0, 5000, 600, 50)
     max_games = st.number_input("max games", 1, 7, 4, 1)
-    floor = st.slider("confidence floor (%)", 0, 100, 70, 1)
+    floor = st.slider("confidence floor (%)", 0, 100, 70, 1,
+                      help="the lowest chance you accept that you get a seat and the game is worth what you paid")
     with st.expander("market assumptions"):
         decline = st.slider("mean price decline, 30 days to game day (%)", 0, 60, 35, 1)
         late_risk = st.slider("late run-out risk, last 2 days (%)", 0, 40, 15, 1)
@@ -97,20 +124,24 @@ tab1, tab2, tab3 = st.tabs(["season planner", "buy now or wait", "how we verifie
 
 with tab1:
     picked = [r for r in results if r["game"].event_id in season["picks"]]
-    c1, c2, c3 = st.columns(3)
-    c1.metric("expected surplus", money(season["objective"]))
-    c2.metric("expected budget used", money(season["spend"]), f"{len(picked)} games", delta_color="off")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("expected surplus", money(season["objective"]),
+              help="value of the games minus what you expect to pay, averaged over the simulated futures")
+    c2.metric("games in the plan", f"{len(picked)} of {len(games)}")
+    c3.metric("expected spend", money(season["spend"]), help=f"of your ${budget:,} budget")
     dual = optimizer.budget_dual(rows, budget, int(max_games))
-    c3.metric("budget shadow price", f"${dual:,.2f} per $1")
+    c4.metric("budget shadow price", f"${dual:,.2f} per $1",
+              help="extra expected surplus from one more dollar of budget (from the lp relaxation)")
     table = pd.DataFrame([{
         "game": game_label(r["game"]),
-        "verdict": r["verdict"],
+        "verdict": short_verdict(r),
         "today's price": money(r["game"].p0),
         "expected price paid": money(r["rec"]["ep"]) if r["rec"] else "-",
         "expected surplus": money(r["rec"]["es"]) if r["rec"] else "-",
         "in plan": "yes" if r["game"].event_id in season["picks"] else "",
     } for r in results])
-    st.dataframe(table, hide_index=True, width="stretch")
+    st.dataframe(table.style.map(color_verdict, subset=["verdict"]), hide_index=True, width="stretch",
+                 height=table_height(table))
     with st.expander("details"):
         over = optimizer.overspend_prob([r["rec"]["paid"] for r in picked], budget)
         st.write(f"chance the real spend goes over budget: {over:.1%} (the budget holds on average, wait plans pay a random price)")
@@ -132,14 +163,21 @@ with tab1:
         "lowest confidence in the plan": "-" if s["min_conf"] is None else f"{s['min_conf']:.0%}",
         "chance over budget": f"{s['over']:.1%}",
     } for label, s in cmp.items()]), hide_index=True, width="stretch")
-    best = max(v["objective"] for k, v in cmp.items() if k != "courtside")
+    ct, today, wait = cmp["courtside"], cmp["buy every game today"], cmp["always wait to 1 day out"]
     st.caption(f"same games, budget and game limit for every strategy; the simple ones skip only games they expect to lose money on "
-               f"and ignore the confidence floor. courtside vs the best simple strategy: {money(cmp['courtside']['objective'] - best)}")
+               f"and ignore the confidence floor. courtside vs buying everything today: {money(ct['objective'] - today['objective'])} more "
+               f"expected surplus. vs always waiting: {money(ct['objective'] - wait['objective'])}, with "
+               f"{wait['missed'] - ct['missed']:.2f} fewer games expected to be missed.")
 
     st.subheader("what-if scenarios")
     scen = pd.DataFrame(analysis.run_scenarios(
         games, analysis.scenario_list(fan, market, floor, budget, int(max_games), sc), draws_for))
-    st.dataframe(scen, hide_index=True, width="stretch")
+    st.dataframe(scen, hide_index=True, width="stretch", height=table_height(scen), column_config={
+        "expected surplus": st.column_config.NumberColumn(format="$%.2f"),
+        "expected spend": st.column_config.NumberColumn(format="$%.2f"),
+        "budget shadow price": st.column_config.NumberColumn(format="$%.2f"),
+        "chance over budget": st.column_config.NumberColumn(format="percent"),
+    })
     st.caption("each row changes your current settings as its name says and re-runs the whole model")
     st.download_button("download scenarios (csv)", scen.to_csv(index=False), "courtside_scenarios.csv", "text/csv")
 
@@ -174,8 +212,9 @@ with tab2:
         "p90": np.percentile(r["paths"][:, days], 90, axis=0),
         "your value": float(r["value"].mean()),
     })
-    xenc = alt.X("days out:Q", scale=alt.Scale(reverse=True))
-    area = alt.Chart(band).mark_area(opacity=0.25).encode(x=xenc, y=alt.Y("p10:Q", title="price ($)"), y2="p90:Q")
+    xenc = alt.X("days out:Q", scale=alt.Scale(reverse=True), axis=alt.Axis(tickMinStep=1, format="d"))
+    area = alt.Chart(band).mark_area(opacity=0.25).encode(
+        x=xenc, y=alt.Y("p10:Q", title="price ($)", scale=alt.Scale(zero=False)), y2="p90:Q")
     mid = alt.Chart(band).mark_line().encode(x=xenc, y="median:Q")
     val = alt.Chart(band).mark_line(strokeDash=[6, 4], color="orange").encode(x=xenc, y="your value:Q")
     st.altair_chart(area + mid + val, width="stretch")
@@ -188,9 +227,11 @@ with tab2:
     plan_table = pd.DataFrame([{
         "plan": p["name"] if p["kind"] != "threshold" else f"wait for ${p['arg'] * g.p0:,.0f} ({p['name']})",
         "expected surplus": money(p["es"]),
-        "confidence": f"{p['conf']:.0%}" + ("" if p["eligible"] else " (not eligible)"),
+        "expected price paid": money(p["ep"]),
+        "confidence": f"{p['conf']:.0%}" + ("" if p["eligible"] else " (below your floor)" if p["conf"] < floor / 100 else " (loses money)"),
+        "recommended": "yes" if rec is not None and p is rec else "",
     } for p in shown])
-    st.dataframe(plan_table, hide_index=True, width="stretch")
+    st.dataframe(plan_table, hide_index=True, width="stretch", height=table_height(plan_table))
     with st.expander("details"):
         st.dataframe(pd.DataFrame([{
             "plan": p["name"],
@@ -252,7 +293,9 @@ with tab3:
     cc = optimizer.check_constraints(rows, season, budget, int(max_games))
     checks.append(("11. season plan obeys the constraints", "pass" if cc["passed"] else "fail",
                    "; ".join(f"{k}: {'yes' if v else 'no'}" for k, v in cc["tests"].items())))
-    st.dataframe(pd.DataFrame(checks, columns=["check", "result", "detail"]), hide_index=True, width="stretch")
+    check_df = pd.DataFrame(checks, columns=["check", "result", "detail"])
+    st.dataframe(check_df.style.map(color_result, subset=["result"]), hide_index=True, width="stretch",
+                 height=table_height(check_df))
     st.caption(f"checks 7 and 8 use the game picked on the buy now or wait tab: {game_label(demo)}")
 
     with st.expander("snapshot check details"):

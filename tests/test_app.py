@@ -26,7 +26,7 @@ def test_all_tabs_render():
     at = run_app()
     assert not at.exception
     assert [t.label for t in at.tabs] == ["season planner", "buy now or wait", "how we verified it"]
-    assert len(at.metric) == 3
+    assert len(at.metric) == 4
     checks = at.dataframe[-2].value
     assert len(checks) == 11
     assert checks.iloc[-1]["result"] == "pass"
