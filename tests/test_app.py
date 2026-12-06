@@ -50,7 +50,7 @@ def test_demo_flip():
     star = f"star_{DEMO_EVENT}"
     at.slider(key=star).set_value(DEMO["star_high"]).run()
     assert not at.exception
-    assert at.warning and at.warning[0].value.startswith("WAIT")
+    assert any(w.value.startswith("WAIT") for w in at.warning)
     before = demo_row(at)
     objective_before = at.metric[0].value
 
@@ -60,3 +60,17 @@ def test_demo_flip():
     assert after["verdict"] == "SKIP" and after["in plan"] == ""
     if before["in plan"] == "yes":
         assert at.metric[0].value != objective_before
+
+
+def budget_warnings(at):
+    return [w for w in at.warning if w.value.startswith("budget warning")]
+
+
+def test_budget_warning():
+    at = run_app()
+    assert not budget_warnings(at)
+    slider(at, "do star players make a game worth more to you?").set_value(1.0)
+    next(n for n in at.number_input if n.label == "budget ($)").set_value(350)
+    at.run()
+    assert not at.exception
+    assert budget_warnings(at)

@@ -126,6 +126,8 @@ def short_verdict(r):
     return f"WAIT: {plan_name(rec, r['game'])}"
 
 
+OVER_WARN = 0.20  # show the budget warning at this chance of going over
+
 SURPLUS_HELP = ("what the games are worth to you minus what you pay, averaged over the simulated price paths; "
                 "$0 for a game you miss because seats ran out")
 DUAL_HELP = ("how much more value an extra $1 of budget would add; $0 means the budget isn't what's holding you back "
@@ -251,6 +253,9 @@ with tab1:
     if picked:
         st.write(f"across these {len(picked)} games you keep about {dollars(season['objective'])} of value beyond what you pay "
                  f"(expected surplus). there's a {over:.0%} chance the real total goes over budget.")
+        if over >= OVER_WARN:
+            st.warning(f"budget warning: a {over:.0%} chance of going over. the plan keeps your budget only on average, "
+                       "because waiting means you don't know the exact price. if you can't go over, set a lower budget.")
 
     with st.expander(f"all {len(games)} games"):
         c1, c2, c3 = st.columns(3)
