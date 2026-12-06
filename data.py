@@ -130,13 +130,14 @@ def find_gaps(prices, hours=GAP_HOURS):
     return fetch_prices.find_gaps([_utc(s) for s in prices["scraped_at"].unique()], hours)
 
 
-def daily_changes(prices):
+def daily_changes(prices, col="median"):
     rows = []
     for _, g in prices.sort_values("scraped_at").groupby("event_id"):
         g = g.reset_index(drop=True)
         for a, b in zip(g.itertuples(), g.iloc[1:].itertuples()):
             dt = (_utc(b.scraped_at) - _utc(a.scraped_at)).total_seconds() / 86400
-            if dt < 0.5 or a.median <= 0 or b.median <= 0:
+            pa, pb = getattr(a, col), getattr(b, col)
+            if dt < 0.5 or not pa > 0 or not pb > 0:
                 continue
             d = int(a.days_out)
             if d > engine.HORIZON or d < 1:
@@ -145,7 +146,7 @@ def daily_changes(prices):
                 "event_id": a.event_id,
                 "days_out": d,
                 "bucket": "3 to 1" if d <= engine.LATE_DAYS else "30 to 4",
-                "dlog": math.log(b.median / a.median),
+                "dlog": math.log(pb / pa),
                 "dt": dt,
             })
     return pd.DataFrame(rows, columns=["event_id", "days_out", "bucket", "dlog", "dt"])
@@ -160,8 +161,8 @@ def _bucket_stats(ch):
     return {"n": len(ch), "mean": float(m), "var": v, "zero_share": float(np.mean(ch["dlog"] == 0))}
 
 
-def snapshot_check(prices, decline_input=engine.DECLINE):
-    ch = daily_changes(prices)
+def snapshot_check(prices, decline_input=engine.DECLINE, col="median"):
+    ch = daily_changes(prices, col)
     early = _bucket_stats(ch[ch["bucket"] == "30 to 4"])
     late = _bucket_stats(ch[ch["bucket"] == "3 to 1"])
     implied = float("nan")
@@ -182,10 +183,13 @@ def snapshot_check(prices, decline_input=engine.DECLINE):
         "sigma_late": math.sqrt(late["var"]) if late["n"] >= MIN_LATE_OBS else None,
         "listings_by_days_out": listings,
         "gaps": find_gaps(prices),
+        "col": col,
     }
 
 
 def market_with_snapshot(market, check):
+    if check.get("col", "median") != "median":
+        raise ValueError("the model's volatility comes from the median price only")
     if not check["enough_late"]:
         return market
     return engine.with_market(market, sigma_early=check["sigma_early"], sigma_late=check["sigma_late"])

@@ -23,8 +23,8 @@ def load_inputs():
 
 
 @st.cache_data
-def snapshot_for(prices, decline):
-    return data.snapshot_check(prices, decline)
+def snapshot_for(prices, decline, col="median"):
+    return data.snapshot_check(prices, decline, col)
 
 
 @st.cache_data
@@ -133,19 +133,20 @@ SURPLUS_HELP = ("what the games are worth to you minus what you pay, averaged ov
 DUAL_HELP = ("how much more value an extra $1 of budget would add; $0 means the budget isn't what's holding you back "
              "(from the lp relaxation)")
 
-PROVES = [
-    "the python optimizer and excel solver pick the same games",
-    "the price simulation is coded right",
-    "the simulated price drop is the one we put in",
-    "our assumed price moves look like real seatgeek price moves",
-    "each piece of the code gives known answers",
-    "the simulated plans match exact formulas, so the plan math is right",
-    "how the recommendation compares with simple rules for this game",
-    "simulation noise isn't driving the verdict",
-    "the integer program finds the true best set of games",
-    "the predicted price range catches real later prices",
-    "the plan stays within the budget and game limit and never picks a skip game",
-]
+PROVES = {
+    "1": "the python optimizer and excel solver pick the same games",
+    "2": "the price simulation is coded right",
+    "3": "the simulated price drop is the one we put in",
+    "4": "our assumed price moves look like real seatgeek price moves",
+    "4b": "how far the cheapest seat a buyer can get really falls, as backing for the assumed drop",
+    "5": "each piece of the code gives known answers",
+    "6": "the simulated plans match exact formulas, so the plan math is right",
+    "7": "how the recommendation compares with simple rules for this game",
+    "8": "simulation noise isn't driving the verdict",
+    "9": "the integer program finds the true best set of games",
+    "10": "the predicted price range catches real later prices",
+    "11": "the plan stays within the budget and game limit and never picks a skip game",
+}
 
 VERDICT_COLORS = {"BUY NOW": "#2e9e5b", "WAIT": "#d49a1f", "SKIP": "#c0504d"}
 
@@ -434,6 +435,14 @@ with tab3:
     else:
         checks.append(("4. snapshot check", "pass" if sc["passed"] else "fail",
                        f"implied decline {sc['implied_decline']:.1%}; {sc['early']['n']} early and {sc['late']['n']} late daily steps"))
+    lo = None
+    if "lowest" in prices and pd.api.types.is_numeric_dtype(prices["lowest"]):
+        lo = snapshot_for(prices, decline / 100, "lowest")
+    if lo and lo["passed"] is not None and lo["enough_late"]:
+        checks.append(("4b. snapshot check on the cheapest seat", "shown",
+                       f"cheapest seat {'falls' if lo['implied_decline'] >= 0 else 'rises'} {abs(lo['implied_decline']):.1%} "
+                       f"over 30 days vs our assumed {decline / 100:.0%} drop; "
+                       "the model itself prices from the median (check 4)"))
     checks.append(("5. unit tests", "run below", "uv run pytest"))
     cf = engine.closed_form_summary([row for res in results for row in engine.check_closed_form(res, fan, market)])
     checks.append(("6. closed form vs simulation, fixed-day plans", "pass" if cf["passed"] else "fail",
@@ -458,7 +467,7 @@ with tab3:
     checks.append(("11. season plan obeys the constraints", "pass" if cc["passed"] else "fail",
                    "; ".join(f"{k}: {'yes' if v else 'no'}" for k, v in cc["tests"].items())))
     check_df = pd.DataFrame(checks, columns=["check", "result", "detail"])
-    check_df.insert(1, "what this proves", PROVES)
+    check_df.insert(1, "what this proves", [PROVES.get(c.split(".")[0], "") for c in check_df["check"]])
     st.dataframe(check_df.style.map(color_result, subset=["result"]), hide_index=True, width="stretch",
                  height=table_height(check_df))
     st.caption(f"checks 7 and 8 use the game picked on the one game up close tab: {game_label(demo)}")

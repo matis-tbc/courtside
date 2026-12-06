@@ -1,5 +1,6 @@
 import pandas as pd
 import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 import data
@@ -34,8 +35,20 @@ def test_all_tabs_render():
     assert len(season_table(at)) == 7
     assert at.subheader[0].value.startswith("your plan")
     checks = at.dataframe[-2].value
-    assert len(checks) == 11
+    assert len(checks) == (12 if data.snapshot_check(data.load_prices())["enough_late"] else 11)
     assert checks.iloc[-1]["result"] == "pass"
+
+
+def test_cheapest_seat_check_row(monkeypatch):
+    monkeypatch.setattr(data, "MIN_LATE_OBS", 1)
+    st.cache_data.clear()
+    at = run_app()
+    st.cache_data.clear()
+    assert not at.exception
+    checks = at.dataframe[-2].value
+    assert list(checks["check"].str.split(".").str[0]) == ["1", "2", "3", "4", "4b"] + [str(i) for i in range(5, 12)]
+    assert checks["what this proves"].notna().all()
+    assert checks.loc[checks["check"].str.startswith("4b"), "result"].item() == "shown"
 
 
 @pytest.mark.skipif(not data.BASELINE.exists(), reason="demo profile is pinned on the frozen baseline")

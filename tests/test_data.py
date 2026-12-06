@@ -182,6 +182,20 @@ def test_snapshot_pass_rule():
         assert r["passed"] is ok, r["implied_decline"]
 
 
+def test_snapshot_check_on_lowest_price():
+    p = fixture_prices(0.0, 0.0)
+    p["lowest"] = p["median"] * p["days_out"].map(lambda d: math.exp(0.01 * d))
+    p.loc[0, "lowest"] = float("nan")
+    med = data.snapshot_check(p)
+    lo = data.snapshot_check(p, col="lowest")
+    assert med["implied_decline"] == pytest.approx(0)
+    assert lo["early"]["mean"] == pytest.approx(-0.01)
+    assert lo["implied_decline"] == pytest.approx(1 - math.exp(-0.30))
+    assert lo["early"]["n"] == med["early"]["n"] - 1
+    with pytest.raises(ValueError):
+        data.market_with_snapshot(engine.Market(), lo)
+
+
 def test_market_with_snapshot():
     m = engine.Market()
     few = {"enough_late": False, "sigma_early": 0.1, "sigma_late": 0.2}
