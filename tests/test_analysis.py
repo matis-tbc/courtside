@@ -78,3 +78,17 @@ def test_wait_takeaway_wording():
         "keeps $20.00 more, but courtside expects 0.12 more games lost to sellouts.")
     assert "less value, and courtside expects 0.12 more" in a.wait_takeaway(ct, {"objective": 300.00, "missed": 0.50})
     assert "expects 0.00 fewer" in a.wait_takeaway(ct, {"objective": 233.10, "missed": 0.619})
+
+
+def test_benchmark_line_shows_confidence_and_floor():
+    bench = {"recommended": {"es": 34.96, "conf": 0.72}, "always buy today": {"es": -3.46, "conf": 0.40},
+             "always buy 1 day out": {"es": 41.07, "conf": 0.61}, "always skip": {"es": 0.0, "conf": None}}
+    assert a.benchmark_line(bench, 70) == (
+        "recommended $34.96 (works out 72%); always buy today -$3.46 (works out 40%, under your 70% floor); "
+        "always buy 1 day out $41.07 (works out 61%, under your 70% floor); always skip $0.00")
+    edge = a.benchmark_line({"always buy 1 day out": {"es": 1.0, "conf": 0.6996}}, 70)
+    assert "works out 69.9%, under your 70% floor" in edge
+    assert a.benchmark_line({"always buy 1 day out": None}, 70) == "always buy 1 day out -"
+    assert a.benchmark_line({"always skip": {"es": -0.001, "conf": None}}, 70) == "always skip $0.00"
+    for floor, wins in ((29, 1450), (57, 2850), (58, 2900)):
+        assert "under" not in a.benchmark_line({"r": {"es": 5.0, "conf": wins / 5000}}, floor)

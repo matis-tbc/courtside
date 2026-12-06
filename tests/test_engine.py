@@ -242,3 +242,11 @@ def test_closed_form_summary_rule():
 def test_mean_price_check_skips_days_past_today():
     rows = e.check_mean_price(e.Game(18494783, 2, 150.0), e.Market())
     assert [r["day"] for r in rows] == [0]
+
+
+def test_benchmarks_carry_value_and_confidence():
+    plans = [{"name": "buy today", "es": -3.0, "conf": 0.4}, {"name": "buy 1 day out", "es": 41.0, "conf": 0.61}]
+    b = e.benchmarks({"plans": plans, "rec": None})
+    assert b["recommended"] == {"es": 0.0, "conf": None}
+    assert b["always buy 1 day out"] == {"es": 41.0, "conf": 0.61}
+    assert e.benchmarks({"plans": plans[:1], "rec": plans[0]})["always buy 1 day out"] is None

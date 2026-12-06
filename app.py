@@ -446,8 +446,7 @@ with tab3:
                    f"{cf['within']} of {cf['total']} comparisons within 2 standard errors (about 95% expected by chance), "
                    f"largest gap {cf['worst_z']:.1f} standard errors"))
     bm = engine.benchmarks(demo_r)
-    checks.append(("7. benchmarks for " + demo.opponent, "shown",
-                   "; ".join(f"{k} {money(v)}" for k, v in bm.items())))
+    checks.append(("7. benchmarks for " + demo.opponent, "shown", analysis.benchmark_line(bm, floor)))
     cv = engine.convergence(demo, fan, market, floor)
     checks.append(("8. convergence for " + demo.opponent, "pass" if cv["passed"] else "fail",
                    "; ".join(f"n {c['n']:,}: {c['verdict']}" for c in cv["rows"])))

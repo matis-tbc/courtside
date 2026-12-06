@@ -348,15 +348,17 @@ def closed_form_summary(rows, min_share=0.9, hard_limit=4.0):
             "passed": bool(zs) and within / len(zs) >= min_share and worst <= hard_limit}
 
 
+def _es_conf(plan):
+    return None if plan is None else {"es": plan["es"], "conf": plan["conf"]}
+
+
 def benchmarks(result):
     by_name = {p["name"]: p for p in result["plans"]}
-    rec = result["rec"]
-    one = by_name.get("buy 1 day out")
     return {
-        "recommended": rec["es"] if rec else 0.0,
-        "always buy today": by_name["buy today"]["es"],
-        "always buy 1 day out": one["es"] if one else None,
-        "always skip": 0.0,
+        "recommended": _es_conf(result["rec"]) or {"es": 0.0, "conf": None},
+        "always buy today": _es_conf(by_name["buy today"]),
+        "always buy 1 day out": _es_conf(by_name.get("buy 1 day out")),
+        "always skip": {"es": 0.0, "conf": None},
     }
 
 

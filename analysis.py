@@ -91,6 +91,23 @@ def wait_takeaway(courtside, wait):
     return f"{head}{joint} courtside expects {tail} games lost to sellouts."
 
 
+def benchmark_line(bench, floor):
+    parts = []
+    for name, b in bench.items():
+        if b is None:
+            parts.append(f"{name} -")
+            continue
+        es = round(b["es"], 2) + 0.0
+        value = f"-${-es:,.2f}" if es < 0 else f"${es:,.2f}"
+        if b["conf"] is None:
+            parts.append(f"{name} {value}")
+            continue
+        under = b["conf"] < floor / 100
+        pct = f"{math.floor(b['conf'] * 1000) / 10:.1f}%" if under and round(b["conf"] * 100) >= floor else f"{b['conf']:.0%}"
+        parts.append(f"{name} {value} (works out {pct}" + (f", under your {floor:.0f}% floor)" if under else ")"))
+    return "; ".join(parts)
+
+
 def run_scenarios(games, scenarios, draws_fn):
     rows = []
     for label, fan, market, floor, budget, max_games in scenarios:
