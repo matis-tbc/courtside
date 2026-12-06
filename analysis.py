@@ -66,10 +66,29 @@ def scenario_list(fan, market, floor, budget, max_games, snapshot=None):
         ("star-focused fan, $350 budget", replace(fan, care_star=1.0), market, floor, 350, max_games),
     ]
     sig = measured_sigma(snapshot or {})
-    if sig:
+    if sig and (snapshot or {}).get("enough_late"):
+        out.append((f"price swings as first assumed ({engine.SIGMA_EARLY:.2f} / {engine.SIGMA_LATE:.2f})", fan,
+                    engine.with_market(market, sigma_early=engine.SIGMA_EARLY, sigma_late=engine.SIGMA_LATE),
+                    floor, budget, max_games))
+    elif sig:
         out.append((f"price swings as measured so far ({sig[0]:.2f} / {sig[1]:.2f})",
                     fan, engine.with_market(market, sigma_early=sig[0], sigma_late=sig[1]), floor, budget, max_games))
     return out
+
+
+def wait_takeaway(courtside, wait):
+    gap = courtside["objective"] - wait["objective"]
+    fewer = round(wait["missed"] - courtside["missed"], 2) + 0.0
+    same = abs(gap) < 0.02 * max(courtside["objective"], 1)
+    if same:
+        head = f"against always waiting the value is about the same (within ${abs(gap):,.2f})"
+    elif gap > 0:
+        head = f"against always waiting it keeps ${gap:,.2f} more"
+    else:
+        head = f"against always waiting it keeps ${-gap:,.2f} less value"
+    tail = f"{fewer:.2f} fewer" if fewer >= 0 else f"{-fewer:.2f} more"
+    joint = ", but" if not same and (gap < 0) != (fewer < 0) else ", and"
+    return f"{head}{joint} courtside expects {tail} games lost to sellouts."
 
 
 def run_scenarios(games, scenarios, draws_fn):

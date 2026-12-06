@@ -376,12 +376,9 @@ with tab_cmp:
     st.subheader("against simple strategies")
     cmp = analysis.compare_strategies(results, budget, int(max_games))
     ct, today, wait = cmp["courtside"], cmp["buy every game today"], cmp["always wait to 1 day out"]
-    gain_today, gain_wait = ct["objective"] - today["objective"], ct["objective"] - wait["objective"]
-    same = abs(gain_wait) < 0.02 * max(ct["objective"], 1)
+    gain_today = ct["objective"] - today["objective"]
     st.write(f"**takeaway:** following courtside instead of buying everything today keeps about {dollars(gain_today)} more value. "
-             + (f"against always waiting the value is about the same ({money(gain_wait)}), "
-                if same else f"against always waiting it keeps {money(gain_wait)} more, ")
-             + f"and courtside expects {wait['missed'] - ct['missed']:.2f} fewer games lost to sellouts.")
+             + analysis.wait_takeaway(ct, wait))
     st.dataframe(pd.DataFrame([{
         "strategy": label,
         "value left over (expected surplus)": money(s["objective"]),

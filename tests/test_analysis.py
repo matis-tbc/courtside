@@ -61,3 +61,20 @@ def test_measured_sigma_adds_a_row(setup):
     s = a.scenario_list(fan, market, 70, 600, 4, snap)
     assert len(s) == 9 and s[-1][2].sigma_early == pytest.approx(0.1)
     assert a.measured_sigma({}) is None
+    live = dict(snap, enough_late=True)
+    s = a.scenario_list(fan, market, 70, 600, 4, live)
+    assert s[-1][0].startswith("price swings as first assumed")
+    assert (s[-1][2].sigma_early, s[-1][2].sigma_late) == (engine.SIGMA_EARLY, engine.SIGMA_LATE)
+
+
+def test_wait_takeaway_wording():
+    ct = {"objective": 253.10, "missed": 0.62}
+    assert a.wait_takeaway(ct, {"objective": 260.98, "missed": 0.88}) == (
+        "against always waiting it keeps $7.88 less value, but courtside expects 0.26 fewer games lost to sellouts.")
+    assert "keeps $20.00 more, and" in a.wait_takeaway(ct, {"objective": 233.10, "missed": 0.88})
+    assert "about the same (within $1.10), and" in a.wait_takeaway(ct, {"objective": 254.20, "missed": 0.70})
+    assert "-$" not in a.wait_takeaway(ct, {"objective": 300.00, "missed": 0.70})
+    assert a.wait_takeaway(ct, {"objective": 233.10, "missed": 0.50}).endswith(
+        "keeps $20.00 more, but courtside expects 0.12 more games lost to sellouts.")
+    assert "less value, and courtside expects 0.12 more" in a.wait_takeaway(ct, {"objective": 300.00, "missed": 0.50})
+    assert "expects 0.00 fewer" in a.wait_takeaway(ct, {"objective": 233.10, "missed": 0.619})
