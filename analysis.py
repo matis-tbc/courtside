@@ -91,6 +91,13 @@ def wait_takeaway(courtside, wait):
     return f"{head}{joint} courtside expects {tail} games lost to sellouts."
 
 
+def floor_pct(conf, floor):
+    under = conf < floor / 100
+    if under and round(conf * 100) >= floor:
+        return f"{math.floor(conf * 1000) / 10:.1f}%", under
+    return f"{conf:.0%}", under
+
+
 def benchmark_line(bench, floor):
     parts = []
     for name, b in bench.items():
@@ -102,10 +109,18 @@ def benchmark_line(bench, floor):
         if b["conf"] is None:
             parts.append(f"{name} {value}")
             continue
-        under = b["conf"] < floor / 100
-        pct = f"{math.floor(b['conf'] * 1000) / 10:.1f}%" if under and round(b["conf"] * 100) >= floor else f"{b['conf']:.0%}"
-        parts.append(f"{name} {value} (works out {pct}" + (f", under your {floor:.0f}% floor)" if under else ")"))
+        pct, under = floor_pct(b["conf"], floor)
+        lead = "" if any("works out" in x for x in parts) else "works out "
+        parts.append(f"{name} {value} ({lead}{pct}" + (f", below your {floor:.0f}% floor)" if under else ")"))
     return "; ".join(parts)
+
+
+def convergence_line(rows):
+    kinds = [engine.verdict_kind(r["verdict"]) for r in rows]
+    if len(set(kinds)) == 1:
+        sizes = ", ".join(f"{r['n']:,}" for r in rows[:-1]) + f" and {rows[-1]['n']:,}"
+        return f"{kinds[0]} with {sizes} simulated futures"
+    return "; ".join(f"n {r['n']:,}: {k}" for r, k in zip(rows, kinds))
 
 
 def run_scenarios(games, scenarios, draws_fn):

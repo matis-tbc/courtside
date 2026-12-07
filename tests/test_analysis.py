@@ -84,11 +84,26 @@ def test_benchmark_line_shows_confidence_and_floor():
     bench = {"recommended": {"es": 34.96, "conf": 0.72}, "always buy today": {"es": -3.46, "conf": 0.40},
              "always buy 1 day out": {"es": 41.07, "conf": 0.61}, "always skip": {"es": 0.0, "conf": None}}
     assert a.benchmark_line(bench, 70) == (
-        "recommended $34.96 (works out 72%); always buy today -$3.46 (works out 40%, under your 70% floor); "
-        "always buy 1 day out $41.07 (works out 61%, under your 70% floor); always skip $0.00")
+        "recommended $34.96 (works out 72%); always buy today -$3.46 (40%, below your 70% floor); "
+        "always buy 1 day out $41.07 (61%, below your 70% floor); always skip $0.00")
     edge = a.benchmark_line({"always buy 1 day out": {"es": 1.0, "conf": 0.6996}}, 70)
-    assert "works out 69.9%, under your 70% floor" in edge
+    assert "works out 69.9%, below your 70% floor" in edge
     assert a.benchmark_line({"always buy 1 day out": None}, 70) == "always buy 1 day out -"
     assert a.benchmark_line({"always skip": {"es": -0.001, "conf": None}}, 70) == "always skip $0.00"
     for floor, wins in ((29, 1450), (57, 2850), (58, 2900)):
         assert "under" not in a.benchmark_line({"r": {"es": 5.0, "conf": wins / 5000}}, floor)
+
+
+def test_floor_pct_matches_engine_rule():
+    assert a.floor_pct(0.61, 70) == ("61%", True)
+    assert a.floor_pct(0.7, 70) == ("70%", False)
+    assert a.floor_pct(0.6996, 70) == ("69.9%", True)
+    assert a.floor_pct(1450 / 5000, 29) == ("29%", False)
+
+
+def test_convergence_line_short_and_honest():
+    same = [{"n": 1000, "verdict": "WAIT: buy 1 day out"}, {"n": 5000, "verdict": "WAIT: price alert at $158"},
+            {"n": 20000, "verdict": "WAIT: buy 1 day out"}]
+    assert a.convergence_line(same) == "WAIT with 1,000, 5,000 and 20,000 simulated futures"
+    mixed = [dict(same[0]), {"n": 5000, "verdict": "SKIP"}, dict(same[2])]
+    assert a.convergence_line(mixed) == "n 1,000: WAIT; n 5,000: SKIP; n 20,000: WAIT"

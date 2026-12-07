@@ -55,6 +55,13 @@ def action(r):
     return f"price alert at {dollars(rec['arg'] * g.p0)}, buy by {buy_date(g, 1)} at the latest"
 
 
+def conf_cell(p, floor):
+    pct, under = analysis.floor_pct(p["conf"], floor)
+    if p["eligible"]:
+        return pct
+    return f"{pct} (below your {floor:.0f}% floor)" if under else f"{pct} (loses money)"
+
+
 def dollars(v):
     return f"${v:,.0f}"
 
@@ -97,7 +104,7 @@ def why(r, floor, decline):
         worth = float(r["value"].mean())
         gap = "is less than" if worth < g.p0 else "is close to"
         return (f"why: what this game is worth to you (about {dollars(worth)}) {gap} today's price of {dollars(g.p0)}. "
-                f"the best option, {plan_name(best, g)}, leaves {money(best['es'])} and works out {best['conf']:.0%} "
+                f"the best option, {plan_name(best, g)}, leaves {money(best['es'])} and works out {analysis.floor_pct(best['conf'], floor)[0]} "
                 f"of the time; nothing both works out at least {floor}% of the time and leaves value over.")
     if rec["kind"] == "today":
         if not waits:
@@ -115,7 +122,7 @@ def why(r, floor, decline):
     if today["es"] <= 0:
         text += f"; buying today would cost more than the game is worth to you"
     elif not r["today_eligible"]:
-        text += f"; buying today works out only {today['conf']:.0%} of the time"
+        text += f"; buying today works out only {analysis.floor_pct(today['conf'], floor)[0]} of the time"
     return text + "."
 
 
@@ -343,7 +350,7 @@ with tab2:
         "way of buying": plan_name(p, g),
         "value left over (expected surplus)": money(p["es"]),
         "price you'll likely pay (expected price paid)": money(p["ep"]),
-        "chance it works out (confidence)": f"{p['conf']:.0%}" + ("" if p["eligible"] else " (below your setting)" if p["conf"] < floor / 100 else " (loses money)"),
+        "chance it works out (confidence)": conf_cell(p, floor),
         "recommended": "yes" if rec is not None and p is rec else "",
     } for p in shown])
     st.dataframe(plan_table, hide_index=True, width="stretch", height=table_height(plan_table))
@@ -398,11 +405,12 @@ with tab_cmp:
     changed = int((scen["games picked"] != base).sum())
     st.write(f"**takeaway:** in {changed} of {len(scen) - 1} what-ifs the games you'd go to change; compare each row's "
              "games and value left over with the first row to see which settings move the plan.")
-    st.dataframe(scen, hide_index=True, width="stretch", height=table_height(scen), column_config={
+    shown_scen = scen.assign(**{"chance over budget": scen["chance over budget"] * 100})
+    st.dataframe(shown_scen, hide_index=True, width="stretch", height=table_height(scen), column_config={
         "expected surplus": st.column_config.NumberColumn("value left over (expected surplus)", format="$%.2f"),
         "expected spend": st.column_config.NumberColumn("likely total spend (expected spend)", format="$%.2f"),
         "budget shadow price": st.column_config.NumberColumn("value of one more budget dollar (shadow price)", format="$%.2f"),
-        "chance over budget": st.column_config.NumberColumn(format="percent"),
+        "chance over budget": st.column_config.NumberColumn(format="%.1f%%"),
     })
     st.caption("each row changes your current settings as its name says and re-runs the whole model")
     st.download_button("download scenarios (csv)", scen.to_csv(index=False), "courtside_scenarios.csv", "text/csv")
@@ -431,7 +439,8 @@ with tab3:
                        f"implied decline {sc['implied_decline']:.1%} from {sc['early']['n']} early steps"))
     else:
         checks.append(("4. snapshot check", "pass" if sc["passed"] else "fail",
-                       f"implied decline {sc['implied_decline']:.1%}; {sc['early']['n']} early and {sc['late']['n']} late daily steps"))
+                       f"daily changes in the median price imply a {abs(sc['implied_decline']):.1%} {'drop' if sc['implied_decline'] >= 0 else 'rise'} over 30 days "
+                       f"vs our assumed {decline / 100:.0%} drop; {sc['early']['n']} early and {sc['late']['n']} late daily steps"))
     lo = None
     if "lowest" in prices and pd.api.types.is_numeric_dtype(prices["lowest"]):
         lo = snapshot_for(prices, decline / 100, "lowest")
@@ -444,12 +453,12 @@ with tab3:
     cf = engine.closed_form_summary([row for res in results for row in engine.check_closed_form(res, fan, market)])
     checks.append(("6. closed form vs simulation, fixed-day plans", "pass" if cf["passed"] else "fail",
                    f"{cf['within']} of {cf['total']} comparisons within 2 standard errors (about 95% expected by chance), "
-                   f"largest gap {cf['worst_z']:.1f} standard errors"))
+                   f"largest gap {cf['worst_z']:.2f} standard errors"))
     bm = engine.benchmarks(demo_r)
     checks.append(("7. benchmarks for " + demo.opponent, "shown", analysis.benchmark_line(bm, floor)))
     cv = engine.convergence(demo, fan, market, floor)
     checks.append(("8. convergence for " + demo.opponent, "pass" if cv["passed"] else "fail",
-                   "; ".join(f"n {c['n']:,}: {c['verdict']}" for c in cv["rows"])))
+                   analysis.convergence_line(cv["rows"])))
     bf = optimizer.brute_force(rows, budget, int(max_games))
     checks.append(("9. brute force over every subset", "pass" if abs(bf["objective"] - season["objective"]) < 0.005 else "fail",
                    f"{money(bf['objective'])} vs {money(season['objective'])}"))
@@ -465,7 +474,12 @@ with tab3:
     check_df = pd.DataFrame(checks, columns=["check", "result", "detail"])
     check_df.insert(1, "what this proves", [PROVES.get(c.split(".")[0], "") for c in check_df["check"]])
     st.dataframe(check_df.style.map(color_result, subset=["result"]), hide_index=True, width="stretch",
-                 height=table_height(check_df))
+                 height=table_height(check_df), column_config={
+                     "check": st.column_config.TextColumn(width=285),
+                     "what this proves": st.column_config.TextColumn(width=525),
+                     "result": st.column_config.TextColumn(width=80),
+                     "detail": st.column_config.TextColumn(width=870),
+                 })
     st.caption(f"checks 7 and 8 use the game picked on the one game up close tab: {game_label(demo)}")
 
     with st.expander("snapshot check details"):
