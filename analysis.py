@@ -76,6 +76,38 @@ def scenario_list(fan, market, floor, budget, max_games, snapshot=None):
     return out
 
 
+def today_takeaway(courtside, today):
+    gain = courtside["objective"] - today["objective"]
+    if abs(gain) < 0.02 * max(courtside["objective"], 1):
+        return f"following courtside instead of buying every game today gives about the same value (within ${abs(gain):,.2f})."
+    more = "more" if gain > 0 else "less"
+    return f"following courtside instead of buying every game today keeps ${abs(gain):,.2f} {more} value."
+
+
+def backtest_reason(bt):
+    # same pass rule as data.backtest: coverage 70 to 90%, log error within 0.05
+    parts = []
+    cov, mle = bt["coverage"], bt["mean_log_error"]
+    if math.isfinite(cov) and not 0.70 <= cov <= 0.90:
+        parts.append(f"{cov:.1%} of real later prices fell inside the 80% range (rule: 70 to 90%)")
+    if math.isfinite(mle) and abs(mle) > 0.05:
+        side = "above" if mle > 0 else "below"
+        limit = abs(math.expm1(0.05 if side == "above" else -0.05))
+        parts.append(f"real prices ran {abs(math.expm1(mle)):.1%} {side} the predicted middle (rule: within {limit:.1%})")
+    return ", and ".join(parts) or "it missed its pass rule (70 to 90% inside the 80% range, mean log error within 0.05)"
+
+
+def snapshot_reason(sc, early_steps):
+    # data.snapshot_check's 30-day change is drift plus half the variance
+    e, l = sc["early"], sc["late"]
+    drift = math.expm1(early_steps * e["mean"] + engine.LATE_DAYS * l["mean"])
+    swing = math.expm1(0.5 * (early_steps * e["var"] + engine.LATE_DAYS * l["var"]))
+    move = -sc["implied_decline"]
+    return (f"the rule needs a 20 to 50% drop or one within 10 points of our assumed drop, and the median's daily changes "
+            f"imply a {abs(move):.1%} {'rise' if move > 0 else 'drop'}: {drift:+.0%} from their average and "
+            f"another {swing:+.0%} from their day-to-day swings")
+
+
 def wait_takeaway(courtside, wait):
     gap = courtside["objective"] - wait["objective"]
     fewer = round(wait["missed"] - courtside["missed"], 2) + 0.0

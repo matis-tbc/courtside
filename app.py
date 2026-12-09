@@ -80,6 +80,9 @@ def buy_date(g, k):
 
 
 BUY_DAY = fmt_day(date.fromisoformat(data.BASELINE_DATE))
+# excel solver on data/baseline_inputs.csv (courtside-excel-gate.xlsx, dec 8)
+EXCEL_SOLVER = {600: (286.47, ("Atlanta Hawks", "Indiana Pacers", "Detroit Pistons", "Phoenix Suns")),
+                300: (202.91, ("Detroit Pistons", "Phoenix Suns"))}
 
 
 def plan_name(p, g):
@@ -230,6 +233,8 @@ with st.expander("how it works"):
 if provisional:
     st.info(f"provisional: {provisional} prices, modeled as if you were buying on {data.BASELINE_DATE} "
             "(days out count from that date); the frozen baseline replaces them on that day")
+else:
+    st.caption(f"\"today\" in this app means {BUY_DAY}, 2026, the last price pull")
 
 tab1, tab2, tab_cmp, tab3 = st.tabs(["your plan", "one game up close", "compare and what-ifs", "how we checked it"])
 
@@ -274,7 +279,7 @@ with tab1:
             "game": game_label(r["game"]),
             "verdict": short_verdict(r),
             "today's price": money(r["game"].p0),
-            "price you'll likely pay (expected price paid)": money(r["rec"]["ep"]) if r["rec"] else "-",
+            "average price paid, sellouts count $0 (expected price paid)": money(r["rec"]["ep"]) if r["rec"] else "-",
             "value left over (expected surplus)": money(r["rec"]["es"]) if r["rec"] else "-",
             "in plan": "yes" if r["game"].event_id in season["picks"] else "",
         } for r in results])
@@ -349,7 +354,7 @@ with tab2:
     plan_table = pd.DataFrame([{
         "way of buying": plan_name(p, g),
         "value left over (expected surplus)": money(p["es"]),
-        "price you'll likely pay (expected price paid)": money(p["ep"]),
+        "average price paid, sellouts count $0 (expected price paid)": money(p["ep"]),
         "chance it works out (confidence)": conf_cell(p, floor),
         "recommended": "yes" if rec is not None and p is rec else "",
     } for p in shown])
@@ -383,9 +388,7 @@ with tab_cmp:
     st.subheader("against simple strategies")
     cmp = analysis.compare_strategies(results, budget, int(max_games))
     ct, today, wait = cmp["courtside"], cmp["buy every game today"], cmp["always wait to 1 day out"]
-    gain_today = ct["objective"] - today["objective"]
-    st.write(f"**takeaway:** following courtside instead of buying everything today keeps about {dollars(gain_today)} more value. "
-             + analysis.wait_takeaway(ct, wait))
+    st.write(f"**takeaway:** {analysis.today_takeaway(ct, today)} " + analysis.wait_takeaway(ct, wait))
     st.dataframe(pd.DataFrame([{
         "strategy": label,
         "value left over (expected surplus)": money(s["objective"]),
@@ -419,9 +422,23 @@ with tab3:
     demo = games[pick]
     demo_r = results[pick]
     checks = []
-    checks.append(("1. season plan matches excel solver", "by hand",
-                   f"app objective {money(season['objective'])} with {len(season['picks'])} games; "
-                   "the same ip is re-solved in excel solver from data/baseline_inputs.csv"))
+    if data.BASELINE_INPUTS.exists():
+        try:
+            xl_in = pd.read_csv(data.BASELINE_INPUTS)
+            xl = [(int(r.event_id), float(r.es), float(r.ep), int(r.skip) == 1) for r in xl_in.itertuples()]
+            name = dict(zip(xl_in["event_id"], xl_in["opponent"]))
+            got = {b: optimizer.plan_season(xl, b, 4) for b in EXCEL_SOLVER}
+            dual = optimizer.budget_dual(xl, 300, 4)
+            ok = all(got[b]["objective"] == obj and {name[g] for g in got[b]["picks"]} == set(teams)
+                     for b, (obj, teams) in EXCEL_SOLVER.items()) and round(dual, 2) == 0.37
+            checks.append(("1. season plan matches excel solver", "pass" if ok else "fail",
+                           f"demo fan, {BUY_DAY} prices. excel solver: $286.47 at $600 (Hawks, Pacers, Pistons, Suns); "
+                           f"$202.91 at $300 (Pistons, Suns), shadow price $0.37. python on the same inputs: "
+                           f"{money(got[600]['objective'])}; {money(got[300]['objective'])}, ${dual:.2f}"))
+        except Exception as err:
+            checks.append(("1. season plan matches excel solver", "fail", f"could not re-solve data/baseline_inputs.csv: {err}"))
+    else:
+        checks.append(("1. season plan matches excel solver", "not run", "needs data/baseline_inputs.csv"))
     mp = engine.check_mean_price(demo, market)
     checks.append(("2. mean price matches the closed form", "pass" if all(m["passed"] for m in mp) else "fail",
                    "; ".join(f"day {m['day']}: {money(m['simulated'])} vs {money(m['closed_form'])}" for m in mp)))
@@ -467,7 +484,7 @@ with tab3:
         checks.append(("10. backtest", "not run", "needs prices a week apart"))
     else:
         checks.append(("10. backtest", "pass" if bt["passed"] else "fail",
-                       f"{bt['n']} games, 80% band coverage {bt['coverage']:.0%}, mean log error {bt['mean_log_error']:+.3f}"))
+                       f"{bt['n']} games, 80% band coverage {bt['coverage']:.1%}, mean log error {bt['mean_log_error']:+.3f}"))
     cc = optimizer.check_constraints(rows, season, budget, int(max_games))
     checks.append(("11. season plan obeys the constraints", "pass" if cc["passed"] else "fail",
                    "; ".join(f"{k}: {'yes' if v else 'no'}" for k, v in cc["tests"].items())))
@@ -481,6 +498,15 @@ with tab3:
                      "detail": st.column_config.TextColumn(width=870),
                  })
     st.caption(f"checks 7 and 8 use the game picked on the one game up close tab: {game_label(demo)}")
+    why_fail = {}
+    if sc["passed"] is False:
+        why_fail["4"] = analysis.snapshot_reason(sc, data.EARLY_STEPS)
+    if bt["n"] and not bt["passed"]:
+        why_fail["10"] = analysis.backtest_reason(bt)
+    failed = [c.split(".")[0] for c, r, _ in checks if r == "fail" and c.split(".")[0] in why_fail]
+    if failed:
+        st.caption("; ".join(f"check {n} fails: {why_fail[n]}" for n in failed)
+                   + ". pass rules unchanged since Dec 2")
 
     with st.expander("snapshot check details"):
         st.write(f"share of daily steps with no price change: early {sc['early']['zero_share']:.0%}, late {sc['late']['zero_share']:.0%}"

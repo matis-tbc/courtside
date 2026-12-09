@@ -69,6 +69,9 @@ def build_prices(snap_dir=SNAP_DIR, out=PRICES):
             seen.add(key)
             rows.append(row)
     df = pd.DataFrame(rows, columns=PRICE_COLS).sort_values(["event_id", "scraped_at"]).reset_index(drop=True)
+    if out is not None and df.empty:
+        # raw downloads are not shipped; never overwrite the table with nothing
+        raise SystemExit(f"no snapshots in {snap_dir}; {Path(out).name} left as it is")
     if out is not None:
         df.to_csv(out, index=False)
     return df
@@ -297,6 +300,7 @@ def main(argv=None):
     _fan_args(ex)
     ex.add_argument("--budget", type=float, default=600)
     ex.add_argument("--max-games", type=int, default=4)
+    ex.add_argument("--force", action="store_true", help="overwrite data/baseline_inputs.csv, the file the excel check was solved from")
     dm = sub.add_parser("demo", help="find fan settings where a lower star chance flips wait to skip")
     _fan_args(dm)
     dm.add_argument("--event", type=int, default=0, help="0 scans every game with a star")
@@ -315,12 +319,15 @@ def main(argv=None):
     elif args.cmd == "export":
         games, market, fan = _setup(args)
         results = engine.evaluate_all(games, fan, market, args.floor)
-        df = export_baseline_inputs(results)
+        out = BASELINE_INPUTS if args.force or not BASELINE_INPUTS.exists() else None
+        df = export_baseline_inputs(results, out=out)
         rows = engine.season_rows(results)
         plan = optimizer.plan_season(rows, args.budget, args.max_games)
         print(df.to_string(index=False))
         print(f"season plan: {plan}; budget shadow price {optimizer.budget_dual(rows, args.budget, args.max_games):.4f} per $1")
         print(f"sigma used: {market.sigma_early:.4f} early, {market.sigma_late:.4f} late")
+        if out is None:
+            print(f"{BASELINE_INPUTS.name} not written: the excel check was solved from it; add --force to overwrite it")
     elif args.cmd == "demo":
         games, market, _ = _setup(args)
         events = [args.event] if args.event else [g.event_id for g in games if g.star_g]

@@ -1,3 +1,4 @@
+import math
 import pytest
 
 import analysis as a
@@ -65,6 +66,36 @@ def test_measured_sigma_adds_a_row(setup):
     s = a.scenario_list(fan, market, 70, 600, 4, live)
     assert s[-1][0].startswith("price swings as first assumed")
     assert (s[-1][2].sigma_early, s[-1][2].sigma_late) == (engine.SIGMA_EARLY, engine.SIGMA_LATE)
+
+
+def test_today_takeaway_wording():
+    assert a.today_takeaway({"objective": 267.49}, {"objective": 172.50}) == (
+        "following courtside instead of buying every game today keeps $94.99 more value.")
+    assert a.today_takeaway({"objective": 100.0}, {"objective": 131.86}) == (
+        "following courtside instead of buying every game today keeps $31.86 less value.")
+    assert "about the same value (within $0.40)" in a.today_takeaway({"objective": 172.90}, {"objective": 172.50})
+
+
+def test_backtest_reason_names_what_failed():
+    wide = a.backtest_reason({"coverage": 0.95, "mean_log_error": 0.077})
+    assert wide.startswith("95.0% of real later prices fell inside the 80% range (rule: 70 to 90%)")
+    assert "8.0% above the predicted middle (rule: within 5.1%)" in wide
+    assert a.backtest_reason({"coverage": 0.89, "mean_log_error": 0.138}).startswith("real prices ran 14.8% above")
+    assert a.backtest_reason({"coverage": 0.60, "mean_log_error": 0.01}).startswith("60.0% of real later prices")
+    # just outside the rule must not round to a number that looks inside it
+    assert a.backtest_reason({"coverage": 0.903, "mean_log_error": 0.0}).startswith("90.3%")
+    assert "below the predicted middle (rule: within 4.9%)" in a.backtest_reason({"coverage": 0.8, "mean_log_error": -0.052})
+    assert "predicted middle" not in a.backtest_reason({"coverage": 0.95, "mean_log_error": 0.03})
+    assert a.backtest_reason({"coverage": 0.8, "mean_log_error": float("nan")}).startswith("it missed its pass rule")
+
+
+def test_snapshot_reason_splits_drift_and_swings():
+    flat = {"mean": 0.0, "var": 0.01}
+    rise = a.snapshot_reason({"early": flat, "late": flat, "implied_decline": 1 - math.exp(0.15)}, 27)
+    assert rise.endswith("imply a 16.2% rise: +0% from their average and another +16% from their day-to-day swings")
+    down = {"mean": -0.02, "var": 0.0}
+    drop = a.snapshot_reason({"early": down, "late": down, "implied_decline": 1 - math.exp(-0.6)}, 27)
+    assert "imply a 45.1% drop: -45% from their average" in drop
 
 
 def test_wait_takeaway_wording():

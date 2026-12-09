@@ -38,6 +38,14 @@ def test_records_after_tipoff_dropped():
     assert [r["event_id"] for r in rows] == [2]
 
 
+def test_build_prices_keeps_table_without_snapshots(tmp_path):
+    out = tmp_path / "prices.csv"
+    out.write_text("kept")
+    with pytest.raises(SystemExit):
+        data.build_prices(tmp_path / "none", out=out)
+    assert out.read_text() == "kept"
+
+
 def test_build_prices_dedupes_by_run_and_event(tmp_path):
     rec = record(7, "2026-12-19T19:00:00", "2026-12-20T02:00:00", "2026-12-08T16:00:00Z", 300)
     (tmp_path / "2026-12-08T1600Z_run-aaa.json").write_text(json.dumps([rec, rec]))
@@ -222,12 +230,20 @@ def test_fetch_logs_each_failed_run_once(tmp_path):
     assert fetch_prices.logged(tmp_path / "missing.csv") == set()
 
 
-def test_load_baseline_falls_back_to_latest_day():
-    if data.BASELINE.exists():
-        pytest.skip("frozen baseline present")
+def test_load_baseline_falls_back_to_latest_day(monkeypatch, tmp_path):
+    monkeypatch.setattr(data, "BASELINE", tmp_path / "missing.csv")
     base, provisional = data.load_baseline()
     assert provisional is not None
     assert base["event_id"].is_unique
+
+
+def test_export_keeps_excel_inputs_without_force(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "baseline_inputs.csv"
+    out.write_text("kept")
+    monkeypatch.setattr(data, "BASELINE_INPUTS", out)
+    data.main(["export"])
+    assert out.read_text() == "kept"
+    assert "add --force" in capsys.readouterr().out
 
 
 def test_command_line_build(tmp_path, monkeypatch, capsys):
