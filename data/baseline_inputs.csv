@@ -1,0 +1,8 @@
+event_id,local_date,opponent,d0,p0,plan,es,ep,skip
+18494783,2026-12-17,Atlanta Hawks,9,157.0,threshold 70%,27.9,108.99,0
+18494784,2026-12-19,Los Angeles Lakers,11,284.0,skip,0.0,0.0,1
+18494787,2026-12-27,Indiana Pacers,19,219.0,threshold 70%,55.66,150.4,0
+18494788,2026-12-28,Minnesota Timberwolves,20,223.0,skip,0.0,0.0,1
+18494790,2027-01-02,New York Knicks,25,305.0,skip,0.0,0.0,1
+18494794,2027-01-03,Detroit Pistons,26,165.0,buy 1 day out,82.18,92.21,0
+18494795,2027-01-05,Phoenix Suns,28,143.0,threshold 80%,120.73,108.11,0
