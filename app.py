@@ -105,13 +105,14 @@ def why(r, floor, decline):
     if rec is None:
         best = max(plans, key=lambda p: p["es"])
         worth = float(r["value"].mean())
-        gap = "is less than" if worth < g.p0 else "is close to"
+        gap = "is less than" if worth < g.p0 else "is above"
         return (f"why: what this game is worth to you (about {dollars(worth)}) {gap} today's price of {dollars(g.p0)}. "
                 f"the best option, {plan_name(best, g)}, leaves {money(best['es'])} and works out {analysis.floor_pct(best['conf'], floor)[0]} "
                 f"of the time; nothing both works out at least {floor}% of the time and leaves value over.")
     if rec["kind"] == "today":
         if not waits:
-            return f"why: no waiting plan works out at least {floor}% of the time, so buy while seats are sure."
+            return (f"why: no waiting plan both works out at least {floor}% of the time and leaves value over, "
+                    "so buy while seats are sure.")
         best = max(waits, key=lambda p: p["es"])
         return (f"why: waiting doesn't pay enough here. the best waiting plan, {plan_name(best, g)}, leaves {money(best['es'])} vs "
                 f"{money(today['es'])} for buying today: not a clear enough gain (more than 2 standard errors) "
@@ -120,7 +121,8 @@ def why(r, floor, decline):
     text = (f"why: the model expects prices to fall about {decline}% over the month, most of it in the last 3 days. "
             f"if you get a seat, waiting costs about {dollars(cost)} instead of {dollars(g.p0)} today. "
             f"the risk is that seats run out first ({rec['miss']:.0%} of simulated futures). counting that risk, "
-            f"waiting leaves {money(r['w'])} more value over (expected surplus) than buying today and works out "
+            f"waiting leaves {money(abs(r['w']))} {'more' if r['w'] >= 0 else 'less'} value over (expected surplus) "
+            f"than buying today and works out "
             f"{rec['conf']:.0%} of the time")
     if today["es"] <= 0:
         text += f"; buying today would cost more than the game is worth to you"
@@ -170,7 +172,8 @@ def color_action(v):
 
 
 def color_result(v):
-    return {"pass": "color: #2e9e5b; font-weight: 600", "fail": "color: #c0504d; font-weight: 600"}.get(v, "")
+    # the result can carry a warning after the word
+    return {"pass": "color: #2e9e5b; font-weight: 600", "fail": "color: #c0504d; font-weight: 600"}.get(str(v).split(" ")[0], "")
 
 
 def table_height(df):
@@ -431,10 +434,14 @@ with tab3:
             dual = optimizer.budget_dual(xl, 300, 4)
             ok = all(got[b]["objective"] == obj and {name[g] for g in got[b]["picks"]} == set(teams)
                      for b, (obj, teams) in EXCEL_SOLVER.items()) and round(dual, 2) == 0.37
-            checks.append(("1. season plan matches excel solver", "pass" if ok else "fail",
-                           f"demo fan, {BUY_DAY} prices. excel solver: $286.47 at $600 (Hawks, Pacers, Pistons, Suns); "
-                           f"$202.91 at $300 (Pistons, Suns), shadow price $0.37. python on the same inputs: "
-                           f"{money(got[600]['objective'])}; {money(got[300]['objective'])}, ${dual:.2f}"))
+            if ok:
+                detail = (f"demo fan, {BUY_DAY}: $286.47 at $600 (Hawks, Pacers, Pistons, Suns), "
+                          "$202.91 at $300 (Pistons, Suns), shadow price $0.37, same in excel and python")
+            else:
+                detail = (f"demo fan, {BUY_DAY} prices. excel solver: $286.47 at $600 (Hawks, Pacers, Pistons, Suns); "
+                          f"$202.91 at $300 (Pistons, Suns), shadow price $0.37. python on the same inputs: "
+                          f"{money(got[600]['objective'])}; {money(got[300]['objective'])}, ${dual:.2f}")
+            checks.append(("1. season plan matches excel solver", "pass" if ok else "fail", detail))
         except Exception as err:
             checks.append(("1. season plan matches excel solver", "fail", f"could not re-solve data/baseline_inputs.csv: {err}"))
     else:
@@ -534,7 +541,8 @@ with tab3:
     st.dataframe(pd.DataFrame(sens), hide_index=True, width="stretch")
 
     if st.button("run unit tests"):
-        out = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True, cwd=data.ROOT)
+        with st.spinner("running the unit tests, about 10 seconds"):
+            out = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True, cwd=data.ROOT)
         if "No module named pytest" in out.stderr:
             st.info("pytest is not installed here: run pip install pytest, then python -m pytest")
         else:

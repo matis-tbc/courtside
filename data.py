@@ -296,6 +296,7 @@ def main(argv=None):
     sub.add_parser("build", help="rebuild data/prices.csv from every snapshot")
     fr = sub.add_parser("freeze", help="freeze one day's prices as the baseline")
     fr.add_argument("--day", default=BASELINE_DATE)
+    fr.add_argument("--force", action="store_true", help="overwrite an existing baseline file")
     ex = sub.add_parser("export", help="write data/baseline_inputs.csv for the excel check")
     _fan_args(ex)
     ex.add_argument("--budget", type=float, default=600)
@@ -314,8 +315,11 @@ def main(argv=None):
         print(f"{len(df)} rows from {df['scraped_at'].str[:13].nunique()} pulls")
         print(f"daily steps: {sc['early']['n']} early, {sc['late']['n']} late; gaps over {GAP_HOURS} h: {len(sc['gaps'])}")
     elif args.cmd == "freeze":
-        base = freeze_baseline(build_prices(), args.day)
-        print(f"froze {len(base)} games from {args.day} into {BASELINE.name}")
+        out = BASELINE.with_name(f"baseline_{args.day}.csv")
+        if out.exists() and not args.force:
+            raise SystemExit(f"{out.name} already exists and the app prices from it; add --force to overwrite it")
+        base = freeze_baseline(build_prices(), args.day, out=out)
+        print(f"froze {len(base)} games from {args.day} into {out.name}")
     elif args.cmd == "export":
         games, market, fan = _setup(args)
         results = engine.evaluate_all(games, fan, market, args.floor)

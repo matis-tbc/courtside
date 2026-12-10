@@ -237,13 +237,24 @@ def test_load_baseline_falls_back_to_latest_day(monkeypatch, tmp_path):
     assert base["event_id"].is_unique
 
 
-def test_export_keeps_excel_inputs_without_force(tmp_path, monkeypatch, capsys):
+def test_export_and_freeze_keep_files_without_force(tmp_path, monkeypatch, capsys):
     out = tmp_path / "baseline_inputs.csv"
     out.write_text("kept")
     monkeypatch.setattr(data, "BASELINE_INPUTS", out)
     data.main(["export"])
     assert out.read_text() == "kept"
     assert "add --force" in capsys.readouterr().out
+    base = tmp_path / f"baseline_{data.BASELINE_DATE}.csv"
+    base.write_text("kept")
+    monkeypatch.setattr(data, "BASELINE", base)
+    monkeypatch.setattr(data, "build_prices", lambda: data.load_prices())
+    with pytest.raises(SystemExit, match="add --force"):
+        data.main(["freeze"])
+    assert base.read_text() == "kept"
+    data.main(["freeze", "--day", "2026-12-07"])
+    assert base.read_text() == "kept"
+    assert (tmp_path / "baseline_2026-12-07.csv").exists()
+    assert "baseline_2026-12-07.csv" in capsys.readouterr().out
 
 
 def test_command_line_build(tmp_path, monkeypatch, capsys):

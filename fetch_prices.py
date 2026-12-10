@@ -146,9 +146,9 @@ def main():
         rows.append({"attempt_time": now, "run_id": "", "status": "nothing_new", "records": 0, "error": ""})
     log_attempt(rows)
 
-    ok_times = [parse_time(r["startedAt"]) for r in runs if r["status"] == "SUCCEEDED"]
-    for p in SNAP_DIR.glob("*_run-*.json"):
-        ok_times.append(datetime.strptime(p.name[:16], "%Y-%m-%dT%H%MZ").replace(tzinfo=timezone.utc))
+    # only pulls saved on disk count; an expired run left no data
+    ok_times = [datetime.strptime(p.name[:16], "%Y-%m-%dT%H%MZ").replace(tzinfo=timezone.utc)
+                for p in SNAP_DIR.glob("*_run-*.json")]
     ok_times = sorted(set(t.replace(second=0, microsecond=0) for t in ok_times))
     print(f"{new_files} new snapshot(s); {len(list(SNAP_DIR.glob('*_run-*.json')))} on disk; {len(runs)} runs listed")
     for a, b in find_gaps(ok_times):
