@@ -2,6 +2,8 @@
 
 a decision tool for one denver nuggets fan: for each home game within 30 days of dec 8, 2026, buy tickets now or wait, and which games to fit into a season budget.
 
+demo video (12 min): https://www.youtube.com/watch?v=K7zsYVS-IH8
+
 ## run it
 
 with [uv](https://docs.astral.sh/uv/), from this folder (uv installs python 3.12 and the packages on first run):
