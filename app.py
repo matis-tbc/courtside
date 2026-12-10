@@ -80,7 +80,7 @@ def buy_date(g, k):
 
 
 BUY_DAY = fmt_day(date.fromisoformat(data.BASELINE_DATE))
-# excel solver on data/baseline_inputs.csv (courtside-excel-gate.xlsx, dec 8)
+# excel solver on data/baseline_inputs.csv (courtside-excel.xlsx, dec 8)
 EXCEL_SOLVER = {600: (286.47, ("Atlanta Hawks", "Indiana Pacers", "Detroit Pistons", "Phoenix Suns")),
                 300: (202.91, ("Detroit Pistons", "Phoenix Suns"))}
 
